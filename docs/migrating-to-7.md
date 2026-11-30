@@ -112,9 +112,29 @@ of the field's default appearance (`/DA`, `/Q`) and the widget's border and
 background. Check boxes and radio buttons switch to the on and off appearances
 the form already contains, under whatever on-state name it uses. Limits:
 
-- Text is written in the WinAnsi encoding of the form's font. Text outside it
-  (for example Japanese) is left to the viewer through NeedAppearances; a PDF/A
-  document refuses such a value, because PDF/A does not allow NeedAppearances.
+- A value that the form's own font can write (text in the WinAnsi encoding, in a
+  simple font) is drawn with that font. Since 7.18, any other value, such as
+  Polish, Greek or Cyrillic text, is drawn with a font that FreePDF embeds:
+
+  ```csharp
+  var form = document.Catalog.GetAcroForm()!;
+  form.FallbackFontFamily = "Noto Sans";   // optional
+  ((PdfFormTextField)form.Fields["name"]!).Text = "Łódź";
+  ```
+
+  Without `FallbackFontFamily` the family is one like the form's font: Arial for
+  Helvetica, Times New Roman for Times, Courier New for Courier, each replaced as
+  [Fonts](#fonts) describes when it is not installed. The family is found as for
+  `XFont`, through your `IFontResolver` or among the installed fonts. The form's
+  default appearance and default resources are not changed, so a viewer that
+  edits the field later uses the form's own font.
+- The value is left to the viewer through NeedAppearances, as every such value
+  was before 7.18, when the font found has no glyph for one of its characters, or
+  when the text is in a script that needs shaping or right-to-left order (Hebrew,
+  Arabic, the Indic scripts), which FreePDF does not do. A PDF/A document refuses
+  such a value, because PDF/A does not allow NeedAppearances. Font collections
+  (`.ttc`) and CFF `.otf` fonts are not used, so Chinese, Japanese and Korean
+  values need a single-font TrueType file with their glyphs.
 - Centred and right-aligned text, line wrapping and automatic font sizes use the
   font's `/Widths`. Since 7.1.1, the twelve Latin standard fonts (and Arial,
   Times New Roman and Courier New) use Adobe's metrics when they list no widths;
@@ -126,7 +146,8 @@ the form already contains, under whatever on-state name it uses. Limits:
   removes the form and its widgets; other annotations stay. Text and choice fields
   without an up-to-date appearance (for example a `/V` written directly with
   NeedAppearances set) get one first. If a value cannot be drawn, such as
-  Japanese text in a WinAnsi font, `Flatten()` throws and changes nothing.
+  Japanese text when no font with its glyphs is found, `Flatten()` throws, names
+  the font and the first character without a glyph, and changes nothing.
 
 ## Merging and splitting
 

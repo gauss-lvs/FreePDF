@@ -306,7 +306,16 @@ programs, by hostile inputs within the scan limits, and by seven fixtures that C
 1.30.3. It reads embedded TrueType, Type 1 and CFF programs and Type 3 procedures; OpenType programs in
 `FontFile3` and the other cases the [preflight guide](accessibility-preflight.md) lists stay `NotChecked`.
 
-Filling or flattening form fields with text the form's fonts cannot encode in WinAnsi, incremental updates of
+Field values that the form's own font cannot write (7.18.0) are drawn with an embedded TrueType font as a
+Type 0 font. This is covered by regression tests with synthetic fonts: the font object and its ToUnicode map,
+reading the flattened text back, placement and wrapping by the font's widths, the choice of family, a certified
+form filled in Append mode, and the cases that stay with the viewer (a character without a glyph, text that needs
+shaping or right-to-left order, a symbol font). Filled and flattened files with Polish, Cyrillic and Greek values
+in Liberation Sans and DejaVu Sans were rendered and read once with Poppler 25.03.0 and MuPDF 1.25.1; no CI job
+repeats that. Fonts in collections (`.ttc`) and CFF fonts, several fonts within one value, and shaping are not
+covered.
+
+Incremental updates of
 documents encrypted with a public-key or other non-standard security handler, PDF/UA for documents drawn without the
 layout engine, arbitrary PDF/A conversion, form fields created in PDF/UA documents, text and choice fields created in PDF/A documents, and complex script shaping are not promised in 7.10. Placeholder inherited types are not
 evidence that those features are complete.

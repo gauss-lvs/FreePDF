@@ -311,7 +311,8 @@ public class FormUnicodeTextTests
 
         name.Text = String.Join(" ", words);
 
-        var lines = System.Text.RegularExpressions.Regex.Matches(Content(name), @"<([0-9A-F]+)> Tj").Select(match => match.Groups[1].Value.Length / 4).ToList();
+        var lines = System.Text.RegularExpressions.Regex.Matches(Content(name), @"<([0-9A-F]+)> Tj")
+            .Cast<System.Text.RegularExpressions.Match>().Select(match => match.Groups[1].Value.Length / 4).ToList();
         Assert.True(lines.Count > 1, $"{lines.Count} lines");
         // Words and the spaces between them, less the space at each line end.
         Assert.Equal(30 * 4 + 29 - (lines.Count - 1), lines.Sum());
@@ -319,11 +320,13 @@ public class FormUnicodeTextTests
             PdfSharp.Drawing.XGraphicsUnit.Point, PdfSharp.Drawing.XPageDirection.Downwards);
         var font = new PdfSharp.Drawing.XFont(Supplementary, 12);
         double word = measure.MeasureString(words[0], font).Width, space = measure.MeasureString(" ", font).Width;
-        foreach (int characters in lines)
+        for (int line = 0; line < lines.Count; line++)
         {
-            int wordsOnLine = (characters + 1) / 5;
+            int wordsOnLine = (lines[line] + 1) / 5;
             Assert.True(wordsOnLine * word + (wordsOnLine - 1) * space <= 196, $"a line of {wordsOnLine} words is wider than the field");
-            Assert.True((wordsOnLine + 1) * word + wordsOnLine * space > 196 || characters == lines[^1], "a line could take one more word");
+            // Every line but the last is full: one more word would not fit.
+            if (line < lines.Count - 1)
+                Assert.True((wordsOnLine + 1) * word + wordsOnLine * space > 196, $"line {line} could take one more word");
         }
     }
 
