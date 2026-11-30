@@ -97,6 +97,29 @@ public class FieldListedAnnotationTests
         Assert.Equal(["/Stamp"], Subtypes(reopened));
     }
 
+    // A copy of a field is another object. The page's view belongs to the field it was made for: the copy shared it,
+    // so the save gave the page's entry the copy's object number. (0: the widget, 1: the stamp.)
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void A_copy_of_a_field_does_not_take_its_place_on_the_page(int index)
+    {
+        using var document = PdfReader.Open(new MemoryStream(TestPdf.Create(StampAmongFields)), PdfDocumentOpenMode.Modify);
+        var fields = document.Catalog.GetAcroForm()!.Fields;
+        fields[index].Elements.SetString("/Contents", "original");
+        var copy = fields[index].Clone();
+        copy.Elements.SetString("/Contents", "copy");
+        document.Internals.AddObject(copy);
+        fields.Elements.Add(copy.Reference!);
+
+        var saved = new MemoryStream();
+        document.Save(saved, false);
+        using var reopened = PdfReader.Open(saved, PdfDocumentOpenMode.Import);
+
+        var onPage = reopened.Pages[0].Elements.GetArray("/Annots")!.Elements.GetDictionary(index)!;
+        Assert.Equal("original", onPage.Elements.GetString("/Contents"));
+    }
+
     [Theory]
     [MemberData(nameof(Files))]
     public void The_annotations_of_such_a_page_can_be_read(string description, string[] objects)
