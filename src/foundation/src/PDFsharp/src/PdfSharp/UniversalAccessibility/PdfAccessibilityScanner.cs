@@ -203,7 +203,16 @@ namespace PdfSharp.UniversalAccessibility
             return Report;
         }
 
-        internal static PdfItem? Resolve(PdfItem? item) => item is PdfReference reference ? reference.Value : item;
+        // A form field that is also an annotation has two views with one object number: the field, and the view that
+        // its page's annotations hold. The field stands for both, so that /Annots and a structure object reference
+        // (/OBJR /Obj) name the same object.
+        internal static PdfItem? Resolve(PdfItem? item)
+        {
+            if (item is not PdfReference reference)
+                return item;
+            var value = reference.Value;
+            return value?.ActualReference?.Value ?? value;
+        }
         static PdfDictionary? Dict(PdfDictionary? d, string key) => d == null ? null : Resolve(d.Elements[key]) as PdfDictionary;
         static string Text(PdfDictionary? d, string key) => d == null ? "" : Resolve(d.Elements[key]) switch
         { PdfString s => s.Value, PdfStringObject s => s.Value, _ => "" };

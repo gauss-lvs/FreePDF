@@ -359,12 +359,10 @@ namespace PdfSharp.Pdf.Advanced
                 // Rehash with new number.
                 _objectTable.Add(iref.ObjectID, iref);
 
-                // Handle special case where a form field also is a widget annotation.
-                // We have to renumber the widget too.
-                if (iref.Value is PdfFormField { _widget: not null } formField)
-                {
-                    formField._widget.Reference!.ObjectID = iref.ObjectID;
-                }
+                // Handle special case where a form field also is an annotation: its page's annotations hold a
+                // view of it with a reference of its own. We have to renumber that view too.
+                if (iref.Value is PdfFormField formField)
+                    formField.RenumberAnnotationViews(iref.ObjectID);
             }
             MaxObjectNumber = count;
             //CheckConsistence();

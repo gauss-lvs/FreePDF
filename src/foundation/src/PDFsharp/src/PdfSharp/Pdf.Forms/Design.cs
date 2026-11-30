@@ -421,6 +421,42 @@ namespace PdfSharp.Pdf.Forms
         }
         internal PdfWidgetAnnotation? _widget;  // If the object ID of the field changes the widget must be adjusted too.
 
+        /// <summary>
+        /// The view of this field for its page's annotations: its widget, or for a field with another annotation
+        /// subtype, or none, a view that keeps the object on the page as the file has it.
+        /// </summary>
+        internal PdfAnnotation GetAsAnnotation()
+        {
+            if (TryGetAsWidgetAnnotation(out var widget))
+                return widget;
+            return _listedAnnotation ??= new PdfFieldListedAnnotation(this);
+        }
+        PdfFieldListedAnnotation? _listedAnnotation;
+
+        /// <summary>
+        /// A copy is another object and gets views of its own when it needs them: the views of this field belong to
+        /// this field, and a shared one took the copy's object number when a save renumbered the objects.
+        /// </summary>
+        protected override object Copy()
+        {
+            var field = (PdfFormField)base.Copy();
+            field._widget = null;
+            field._listedAnnotation = null;
+            return field;
+        }
+
+        /// <summary>
+        /// Gives the field's new object number to its annotation views, whose references are not in the
+        /// cross-reference table: a page writes the view's reference into its /Annots.
+        /// </summary>
+        internal void RenumberAnnotationViews(PdfObjectID objectID)
+        {
+            if (_widget != null)
+                _widget.Reference!.ObjectID = objectID;
+            if (_listedAnnotation != null)
+                _listedAnnotation.Reference!.ObjectID = objectID;
+        }
+
         internal override void PrepareForSave()
         {
             //base.PrepareForSave();

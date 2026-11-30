@@ -45,6 +45,56 @@ public class TypeConfusionTests
         Assert.Equal("Set after opening", reopened.Info.Title);
     }
 
+    // An entry that holds a value of another kind than its key asks for (an array, a number or a string where a
+    // dictionary belongs, written in place or as an object of its own) is treated as absent too. A typed read of it
+    // threw an ArgumentException or an InvalidOperationException.
+    public static TheoryData<string> ValuesOfAnotherKind => new() { "[1 2]", "7", "(text)", "4 0 R", "5 0 R", "6 0 R" };
+
+    static byte[] CatalogWith(string entry) => TestPdf.Create(new[] {
+        $"<< /Type /Catalog /Pages 2 0 R {entry} >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 200] >>",
+        "[1 2]",
+        "7",
+        "(text)" });
+
+    [Theory]
+    [MemberData(nameof(ValuesOfAnotherKind))]
+    public void An_outline_entry_of_another_kind_is_treated_as_absent(string value)
+    {
+        using var document = PdfReader.Open(new MemoryStream(CatalogWith("/Outlines " + value)), PdfDocumentOpenMode.Modify);
+
+        Assert.Empty(document.Outlines);
+        document.Outlines.Add("Added", document.Pages[0]);
+
+        using var reopened = SaveAndReopen(document);
+        Assert.Equal("Added", Assert.Single(reopened.Outlines).Title);
+    }
+
+    [Theory]
+    [MemberData(nameof(ValuesOfAnotherKind))]
+    public void A_form_entry_of_another_kind_is_treated_as_absent(string value)
+    {
+        using var document = PdfReader.Open(new MemoryStream(CatalogWith("/AcroForm " + value)), PdfDocumentOpenMode.Modify);
+
+        Assert.Null(document.Catalog.GetAcroForm());
+        document.Catalog.GetOrCreateAcroForm().AddTextField("name", document.Pages[0], new PdfSharp.Drawing.XRect(10, 10, 100, 20));
+
+        using var reopened = SaveAndReopen(document);
+        Assert.NotNull(reopened.Catalog.GetAcroForm()!.Fields["name"]);
+    }
+
+    [Theory]
+    [MemberData(nameof(ValuesOfAnotherKind))]
+    public void A_typed_read_of_an_entry_of_another_kind_gives_null(string value)
+    {
+        using var document = PdfReader.Open(new MemoryStream(CatalogWith("/Test " + value)), PdfDocumentOpenMode.Modify);
+
+        Assert.Null(document.Catalog.Elements.GetDictionary<PdfSharp.Pdf.Advanced.PdfResources>("/Test"));
+        // The entry itself is left as the file has it.
+        Assert.False(document.Catalog.Elements.GetValue("/Test", VCF.NoTransform) is null or PdfDictionary);
+    }
+
     [Theory]
     [InlineData("[3 0 R 1 0 R]")]
     [InlineData("[3 0 R 2 0 R]")]
