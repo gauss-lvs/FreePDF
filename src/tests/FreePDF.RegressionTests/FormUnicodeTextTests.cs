@@ -415,6 +415,47 @@ public class FormUnicodeTextTests
     }
 
 #if NET8_0_OR_GREATER
+    // Every combining mark, format character, control, separator and private-use character of the Basic Multilingual
+    // Plane and the planes after it that this runtime's Unicode data knows (.NET Framework has that data for U+0000 to
+    // U+FFFF only): none is among the characters that the embedded font draws, whatever a later edit of the list or
+    // a later Unicode version adds. A PDF/A document refuses each value and says why.
+    [Fact]
+    public void No_combining_mark_format_character_or_control_is_drawn()
+    {
+        using var document = Open();
+        document.SetPdfA(PdfAFormats.PdfA_2b);
+        var form = document.Catalog.GetAcroForm()!;
+        form.FallbackFontFamily = Supplementary;
+        var name = (PdfFormTextField)form.Fields["name"]!;
+        var drawn = new List<string>();
+        int tried = 0;
+        // The private-use planes 15 and 16 are left out: 131,068 characters of one kind.
+        for (int codePoint = 0; codePoint < 0xF0000; codePoint++)
+        {
+            if (codePoint is >= 0xD800 and <= 0xDFFF)
+                continue;
+            var category = System.Globalization.CharUnicodeInfo.GetUnicodeCategory(codePoint);
+            bool notText = category is System.Globalization.UnicodeCategory.NonSpacingMark
+                or System.Globalization.UnicodeCategory.SpacingCombiningMark
+                or System.Globalization.UnicodeCategory.EnclosingMark
+                or System.Globalization.UnicodeCategory.Format
+                or System.Globalization.UnicodeCategory.Control
+                or System.Globalization.UnicodeCategory.LineSeparator
+                or System.Globalization.UnicodeCategory.ParagraphSeparator
+                or System.Globalization.UnicodeCategory.PrivateUse;
+            if (!notText)
+                continue;
+            tried++;
+            // U+0141 is outside WinAnsi, so the value as a whole is one for the embedded font.
+            var refused = Assert.Throws<InvalidOperationException>(() => name.Text = "Ł" + Char.ConvertFromUtf32(codePoint));
+            if (!refused.Message.Contains("is not of a script that FreePDF draws"))
+                drawn.Add($"U+{codePoint:X4}");
+        }
+
+        Assert.True(tried > 8000, $"{tried} characters tried");
+        Assert.Empty(drawn);
+    }
+
     // The two tests below measure what is allocated, which .NET Framework cannot tell. They measure no time: that
     // would depend on the machine.
 
