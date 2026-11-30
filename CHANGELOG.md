@@ -1,5 +1,18 @@
 # FreePDF changelog
 
+## Unreleased
+
+- A file opens when a widget's `/AP`, or the `/N`, `/R` or `/D` entry in it, is an array, a number or a
+  string: `PdfReader.Open` threw an ArgumentException or an InvalidOperationException. The same holds for
+  other entries of another kind than their key asks for, such as `/AcroForm` or `/Outlines` in the catalog:
+  a typed read treats such an entry as absent and leaves it in the file.
+- An annotation that is not a widget but that the form lists among its fields (or among a field's kids)
+  stays in its page's `/Annots`. The reader took it off the page, so a save wrote the page without it.
+- `PdfDocument.Flatten` takes time in proportion to the number of widgets. A page with 32,000 fields took
+  31 s, because the search for a free XObject name began again for every widget.
+- Reading the selection of a choice field (`SelectedIndex`, `SelectedValue`, and flattening) takes time in
+  proportion to its options and values. A list box with 32,000 selected options took 3.6 s for each read.
+
 ## 7.17.0
 
 - New accessibility rule `FPDF-A11Y-GLYPH`: a shown code must not select the .notdef glyph (Matterhorn
