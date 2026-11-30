@@ -269,7 +269,9 @@ cross-reference and object streams the reader decodes while opening a file
 decode to at most 64 MiB each, and to at most 256 MiB or 64 times the file's
 size together, counting every filter stage's output, also output a predictor
 then drops or that damaged data cuts short; a file beyond that throws
-`PdfReaderException`. Other streams
+`PdfReaderException`. Since 7.18.1 the metadata streams of an encrypted file
+whose `EncryptMetadata` is false count against the same limits, because the
+reader decodes them to see whether they are encrypted. Other streams
 (page content, images, fonts) are decoded only when they are used, without
 such a limit. It
 is a technical check: EU trusted lists,
