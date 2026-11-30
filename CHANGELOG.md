@@ -1,6 +1,6 @@
 # FreePDF changelog
 
-## Unreleased
+## 7.18.0
 
 - A text or choice field value that the form's own font cannot write, such as Polish, Greek or Cyrillic text
   in a Helvetica field, is drawn with an embedded font (a TrueType font as a Type 0 font with a ToUnicode
