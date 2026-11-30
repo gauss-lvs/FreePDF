@@ -8,10 +8,16 @@
   document refused the value, and `PdfDocument.Flatten` threw. The new `PdfForm.FallbackFontFamily` names the
   family; without it the family is one like the form's font (Arial for Helvetica, Times New Roman for Times,
   Courier New for Courier), found as for `XFont`. The form's default appearance and resources are not
-  changed, and a value that the form's font can write is drawn exactly as before. The value stays with the
-  viewer, as before, when the font found has no glyph for one of its characters and when the text needs
-  shaping or right-to-left order (Hebrew, Arabic, the Indic scripts); the refusals of `Flatten` and of PDF/A
-  documents now name the font and the character. Font collections and CFF fonts are still not used.
+  changed, and a value that the form's font can write is drawn exactly as before. FreePDF writes one glyph
+  for each character from left to right, so it draws Latin, Greek, Cyrillic, Armenian and Georgian text,
+  punctuation and symbols, and Chinese, Japanese and Korean. Any other text stays with the viewer, as before
+  (Hebrew, Arabic, the Indic scripts, Thai, Khmer, combining marks without a composed character, emoji), and
+  so does a value with a character that the font found has no glyph for. The refusals of `Flatten` and of
+  PDF/A documents now name the font and the character. The font must have TrueType outlines: font
+  collections and CFF fonts are still not used. Bold and italic are not simulated.
+- A field's font keeps the widths of the 256 character codes that its text can have. Flattening copied the
+  whole `/Widths` array for every field: 300 fields that share an array of a million entries allocated
+  2.4 GB.
 - A decomposed character that WinAnsi has as one character, such as "e" with a combining acute accent, is
   drawn with the form's font; it was left to the viewer.
 - A copy of a form field (`Clone`) no longer takes the original's place in its page's `/Annots` when the

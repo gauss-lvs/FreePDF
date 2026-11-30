@@ -593,7 +593,7 @@ code. A field value that the form's own font cannot write is written with the Ty
 drawing code already builds for Unicode text (the document's font table, glyph indices from the font's 'cmap',
 widths from 'hmtx'). The inputs were ISO 32000-1 sections 9.7 (composite fonts), 9.10 (extraction of text content)
 and 12.7.3.3 (variable text), and Unicode Standard Annex #15 for the composed form of a text. The ranges of the
-scripts that are not drawn come from the Unicode block names. Poppler 25.03.0 and MuPDF 1.25.1 rendered and read
+characters that are drawn come from the Unicode block names and the character names in the Unicode code charts. Poppler 25.03.0 and MuPDF 1.25.1 rendered and read
 original files; their source was not read. No other PDF library's form or appearance code was read.
 
 ## Guide, samples and documentation site (2026-11-19)
