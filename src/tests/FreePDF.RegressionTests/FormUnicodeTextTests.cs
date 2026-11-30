@@ -6,6 +6,7 @@ using System.Text;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Forms;
 using PdfSharp.Pdf.IO;
+using PdfSharp.Pdf.PdfA;
 using Xunit;
 
 namespace FreePDF.RegressionTests;
@@ -174,5 +175,216 @@ public class FormUnicodeTextTests
         var position = System.Text.RegularExpressions.Regex.Match(Content(name), @"(\S+) \S+ Td");
         Assert.True(position.Success);
         Assert.Equal(198 - width, double.Parse(position.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 3);
+    }
+
+    // "e" and a combining acute accent (U+0301) are one character of WinAnsi once they are composed. The value itself
+    // stays as the caller gave it.
+    [Fact]
+    public void A_decomposed_character_that_WinAnsi_has_is_drawn_with_the_form_s_font()
+    {
+        using var document = Open();
+        var name = (PdfFormTextField)Fields(document)["name"]!;
+
+        name.Text = "Café";
+
+        Assert.Contains("(Café) Tj", Content(name));
+        Assert.Contains("/Helv 12 Tf", Content(name));
+        Assert.Equal("Café", name.Text);
+        Assert.False(document.Catalog.GetAcroForm()!.NeedAppearances);
+    }
+
+    // What stays as it was: no appearance, the viewer is asked to build one, and flattening refuses and changes nothing.
+    static void AssertLeftToTheViewer(PdfDocument document, string value, string reason)
+    {
+        var form = document.Catalog.GetAcroForm()!;
+        var name = (PdfFormTextField)form.Fields["name"]!;
+        name.Text = value;
+
+        Assert.True(form.NeedAppearances);
+        Assert.Null(name.Elements.GetDictionary("/AP"));
+        var refused = Assert.Throws<InvalidOperationException>(() => document.Flatten());
+        Assert.Contains("cannot draw the value of 'name'", refused.Message);
+        Assert.Contains(reason, refused.Message);
+        Assert.NotNull(document.Catalog.GetAcroForm());
+        Assert.Equal(value, name.Text);
+    }
+
+    [Fact]
+    public void A_character_without_a_glyph_in_the_font_leaves_the_value_to_the_viewer()
+    {
+        using var document = Open();
+        document.Catalog.GetAcroForm()!.FallbackFontFamily = Supplementary;
+
+        // The font has no B.
+        AssertLeftToTheViewer(document, "ŁAB", "the font 'FreePDF Supplementary' has no glyph for U+0042");
+    }
+
+    // Without a family from the caller the font is one like Helvetica. In these tests that is the synthetic font,
+    // which has ASCII only.
+    [Fact]
+    public void Without_a_named_family_a_font_like_the_form_s_own_is_tried()
+    {
+        using var document = Open();
+
+        AssertLeftToTheViewer(document, Polish, "the font 'FreePDF Synthetic' has no glyph for U+0141");
+    }
+
+    // Hebrew, Arabic and Devanagari, and Arabic presentation forms: FreePDF neither reorders nor shapes, so it does not
+    // draw them, whatever glyphs a font has.
+    [Theory]
+    [InlineData("שלום", "U+05E9")]
+    [InlineData("A سلام", "U+0633")]
+    [InlineData("नमस्ते", "U+0928")]
+    [InlineData("ﻻ", "U+FEFB")]
+    public void Text_that_needs_shaping_or_right_to_left_order_is_left_to_the_viewer(string value, string character)
+    {
+        using var document = Open();
+        document.Catalog.GetAcroForm()!.FallbackFontFamily = Supplementary;
+
+        AssertLeftToTheViewer(document, value, character + " belongs to a script that needs shaping or right-to-left order");
+    }
+
+    // The default appearance names /Miss, which the form's resources do not have. Nothing takes its place unless the
+    // caller names a family.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_default_appearance_font_that_the_form_lacks_is_replaced_only_by_a_named_family(bool named)
+    {
+        using var document = Open();
+        var form = document.Catalog.GetAcroForm()!;
+        var name = (PdfFormTextField)form.Fields["name"]!;
+        name.Elements.SetString("/DA", "/Miss 12 Tf 0 g");
+        if (named)
+            form.FallbackFontFamily = Supplementary;
+
+        // A value that both test fonts can write.
+        name.Text = "AAA";
+
+        Assert.Equal(!named, form.NeedAppearances);
+        Assert.Equal(named, name.Elements.GetDictionary("/AP") != null);
+    }
+
+    // ZapfDingbats shows symbols for the character codes. A text font in its place would show other things.
+    [Fact]
+    public void A_symbol_font_is_not_replaced()
+    {
+        using var document = Open();
+        var form = document.Catalog.GetAcroForm()!;
+        form.FallbackFontFamily = Supplementary;
+        var name = (PdfFormTextField)form.Fields["name"]!;
+        name.Elements.SetString("/DA", "/ZaDb 12 Tf 0 g");
+
+        name.Text = "ŁA";
+
+        Assert.True(form.NeedAppearances);
+        Assert.Null(name.Elements.GetDictionary("/AP"));
+    }
+
+    [Fact]
+    public void A_PDF_A_document_takes_a_value_that_the_embedded_font_can_write_and_refuses_one_it_cannot()
+    {
+        using var document = Open();
+        document.SetPdfA(PdfAFormats.PdfA_2b);
+        var form = document.Catalog.GetAcroForm()!;
+        form.FallbackFontFamily = Supplementary;
+        var name = (PdfFormTextField)form.Fields["name"]!;
+
+        name.Text = Polish;
+        Assert.Matches(@"<[0-9A-F]{32}> Tj", Content(name));
+        Assert.False(form.NeedAppearances);
+
+        var refused = Assert.Throws<InvalidOperationException>(() => name.Text = "ŁAB");
+        Assert.Contains("the font 'FreePDF Supplementary' has no glyph for U+0042", refused.Message);
+        Assert.Equal(Polish, name.Text);
+    }
+
+    // The widths of the embedded font decide where a line ends: every drawn line fits the 196 points between the insets.
+    [Fact]
+    public void Lines_in_the_embedded_font_are_wrapped_by_its_widths()
+    {
+        using var document = Open();
+        document.Catalog.GetAcroForm()!.FallbackFontFamily = Supplementary;
+        var name = (PdfFormTextField)Fields(document)["name"]!;
+        name.SetFlag(PdfFormFieldFlags.Multiline);
+        var words = Enumerable.Repeat("ŁAŃĆ", 30).ToArray();
+
+        name.Text = String.Join(" ", words);
+
+        var lines = System.Text.RegularExpressions.Regex.Matches(Content(name), @"<([0-9A-F]+)> Tj").Select(match => match.Groups[1].Value.Length / 4).ToList();
+        Assert.True(lines.Count > 1, $"{lines.Count} lines");
+        // Words and the spaces between them, less the space at each line end.
+        Assert.Equal(30 * 4 + 29 - (lines.Count - 1), lines.Sum());
+        using var measure = PdfSharp.Drawing.XGraphics.CreateMeasureContext(new PdfSharp.Drawing.XSize(100, 100),
+            PdfSharp.Drawing.XGraphicsUnit.Point, PdfSharp.Drawing.XPageDirection.Downwards);
+        var font = new PdfSharp.Drawing.XFont(Supplementary, 12);
+        double word = measure.MeasureString(words[0], font).Width, space = measure.MeasureString(" ", font).Width;
+        foreach (int characters in lines)
+        {
+            int wordsOnLine = (characters + 1) / 5;
+            Assert.True(wordsOnLine * word + (wordsOnLine - 1) * space <= 196, $"a line of {wordsOnLine} words is wider than the field");
+            Assert.True((wordsOnLine + 1) * word + wordsOnLine * space > 196 || characters == lines[^1], "a line could take one more word");
+        }
+    }
+
+    [Fact]
+    public void Combo_and_list_box_options_outside_WinAnsi_are_drawn_with_the_embedded_font()
+    {
+        using var document = Open();
+        document.Catalog.GetAcroForm()!.FallbackFontFamily = Supplementary;
+        var country = (PdfFormComboBoxField)Fields(document)["country"]!;
+        country.Elements["/Opt"] = new PdfArray(document, new PdfString("ŁA", PdfStringEncoding.Unicode), new PdfString("AŃA", PdfStringEncoding.Unicode));
+        var colour = (PdfFormListBoxField)Fields(document)["colour"]!;
+        colour.Elements["/Opt"] = new PdfArray(document, new PdfString("ĆA", PdfStringEncoding.Unicode), new PdfString("AŁ", PdfStringEncoding.Unicode));
+
+        country.SelectedIndex = 1;
+        colour.SelectedIndex = 1;
+
+        Assert.Matches(@"/FreePDFFieldFont 10 Tf 0 g\n\S+ \S+ Td\n<[0-9A-F]{12}> Tj", Content(country));
+        var list = Content(colour);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(list, @"<[0-9A-F]{8}> Tj").Count);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(list, "0.6 0.75 0.86 rg"));
+        Assert.DoesNotContain("/Helv", list);
+    }
+
+    // A character of the embedded font takes four hexadecimal digits in the appearance, a WinAnsi character one byte.
+    // 20 widgets with a value of one million characters make 20 million characters of WinAnsi appearances, which
+    // flattening accepts, and 80 million of hexadecimal ones, which is more than it builds.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Flattening_counts_four_characters_for_each_character_in_the_embedded_font(bool embedded)
+    {
+        const int widgets = 20;
+        var kids = String.Join(" ", Enumerable.Range(5, widgets).Select(n => $"{n} 0 R"));
+        var objects = new List<string>
+        {
+            $"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv {5 + widgets} 0 R >> >> >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [{kids}] >>",
+            $"<< /FT /Tx /T (name) /Kids [{kids}] >>",
+        };
+        for (int index = 0; index < widgets; index++)
+            objects.Add("<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [10 10 100 30] /P 3 0 R >>");
+        objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+        using var document = PdfReader.Open(new MemoryStream(TestPdf.Create(objects.ToArray())), PdfDocumentOpenMode.Modify);
+        var form = document.Catalog.GetAcroForm()!;
+        form.FallbackFontFamily = Supplementary;
+        var value = (embedded ? "Ł" : "A") + new string('A', 1_000_000);
+        // The value is set without building the appearances, as a file has it that asks the viewer for them.
+        form.Fields["name"]!.Elements.SetString("/V", value);
+        form.NeedAppearances = true;
+
+        if (embedded)
+        {
+            var refused = Assert.Throws<InvalidOperationException>(() => document.Flatten());
+            Assert.Contains("characters of appearances", refused.Message);
+            Assert.NotNull(document.Catalog.GetAcroForm());
+        }
+        else
+        {
+            document.Flatten();
+            Assert.Null(document.Catalog.GetAcroForm());
+        }
     }
 }

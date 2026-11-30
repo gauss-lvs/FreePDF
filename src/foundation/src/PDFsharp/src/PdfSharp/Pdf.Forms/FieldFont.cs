@@ -80,7 +80,7 @@ namespace PdfSharp.Pdf.Forms
 
         EmbeddedFieldFont(PdfDocument document, XFont font)
         {
-            FamilyName = font.FontFamily.Name;
+            FamilyName = font.GlyphTypeface.FamilyName;
             _descriptor = font.OpenTypeDescriptor;
             _font = document.FontTable.GetOrCreateFont(font.GlyphTypeface, FontType.Type0Unicode);
             // A font of the table becomes an object of the document when a resource dictionary first names it.
