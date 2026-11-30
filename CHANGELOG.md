@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- A text or choice field value that the form's own font cannot write, such as Polish, Greek or Cyrillic text
+  in a Helvetica field, is drawn with an embedded font (a TrueType font as a Type 0 font with a ToUnicode
+  map). Such a value got no appearance before: viewers were asked to build one (NeedAppearances), a PDF/A
+  document refused the value, and `PdfDocument.Flatten` threw. The new `PdfForm.FallbackFontFamily` names the
+  family; without it the family is one like the form's font (Arial for Helvetica, Times New Roman for Times,
+  Courier New for Courier), found as for `XFont`. The form's default appearance and resources are not
+  changed, and a value that the form's font can write is drawn exactly as before. The value stays with the
+  viewer, as before, when the font found has no glyph for one of its characters and when the text needs
+  shaping or right-to-left order (Hebrew, Arabic, the Indic scripts); the refusals of `Flatten` and of PDF/A
+  documents now name the font and the character. Font collections and CFF fonts are still not used.
+- A decomposed character that WinAnsi has as one character, such as "e" with a combining acute accent, is
+  drawn with the form's font; it was left to the viewer.
+- A copy of a form field (`Clone`) no longer takes the original's place in its page's `/Annots` when the
+  document is saved: the copy shared the page's view of the field.
 - A file opens when a widget's `/AP`, or the `/N`, `/R` or `/D` entry in it, is an array, a number or a
   string: `PdfReader.Open` threw an ArgumentException or an InvalidOperationException. The same holds for
   other entries of another kind than their key asks for, such as `/AcroForm` or `/Outlines` in the catalog.

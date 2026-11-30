@@ -582,6 +582,20 @@ original synthetic files and on local probes that embedded the URW base-35 fonts
 and PDFs made there by pdfTeX, XeTeX and Ghostscript; none of those fonts or PDFs is in the repository. No other
 font or PDF library's implementation was read.
 
+## Forms: defects and field text outside WinAnsi (7.18.0)
+
+The fixes to typed dictionary reads, to annotations that a form lists as fields, to the time `Flatten` and choice
+fields take, and to the accessibility scan's view of form widgets are original FreePDF changes to FreePDF's own
+code, found with original test files and measured on the published 7.17.0 packages.
+
+`Pdf.Forms/FieldFont.cs`, the planning in `Pdf.Forms/FieldAppearance.cs` and their tests are original FreePDF
+code. A field value that the form's own font cannot write is written with the Type 0 font that FreePDF's inherited
+drawing code already builds for Unicode text (the document's font table, glyph indices from the font's 'cmap',
+widths from 'hmtx'). The inputs were ISO 32000-1 sections 9.7 (composite fonts), 9.10 (extraction of text content)
+and 12.7.3.3 (variable text), and Unicode Standard Annex #15 for the composed form of a text. The ranges of the
+scripts that are not drawn come from the Unicode block names. Poppler 25.03.0 and MuPDF 1.25.1 rendered and read
+original files; their source was not read. No other PDF library's form or appearance code was read.
+
 ## Guide, samples and documentation site (2026-11-19)
 
 The guide (`docs/guide`), the site pages (`docs/index.md`, `docs/reference.md`), the examples

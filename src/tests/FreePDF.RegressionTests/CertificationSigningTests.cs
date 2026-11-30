@@ -85,6 +85,28 @@ public class CertificationSigningTests
             Assert.Throws<InvalidOperationException>(() => document.Save(output));
     }
 
+    // A value that the form's own font cannot write brings an embedded font into the update. A certification that
+    // permits form filling stays valid, as FreePDF's own verifier judges the update.
+    [Fact]
+    public async Task A_value_in_an_embedded_font_keeps_a_form_filling_certification_valid()
+    {
+        var certified = Certify(FormBytes(), PdfCertificationLevel.FormFilling);
+        using var document = PdfReader.Open(new MemoryStream(certified), PdfDocumentOpenMode.Append);
+        var form = document.Catalog.GetAcroForm()!;
+        form.FallbackFontFamily = "FreePDF Supplementary";
+        ((PdfFormTextField)form.Fields["name"]!).Text = "ŁAŃ";
+        using var output = new MemoryStream();
+        document.Save(output);
+
+        var result = Assert.Single(await PdfSignatureVerifier.VerifyAsync(output.ToArray(),
+            new PdfSignatureVerificationOptions { TrustedRoots = [Certificate] }));
+
+        Assert.Equal(PdfSignatureStatus.Valid, result.Status);
+        using var reopened = PdfReader.Open(new MemoryStream(output.ToArray()), PdfDocumentOpenMode.Import);
+        var appearance = reopened.Catalog.GetAcroForm()!.Fields["name"]!.Elements.GetDictionary("/AP")!.Elements.GetDictionary("/N")!;
+        Assert.Contains("/FreePDFFieldFont", TestPdf.Latin1.GetString(appearance.Stream!.UnfilteredValue));
+    }
+
     // A field lock and a certification together give two signature references; the lock's reference replaced the
     // whole /Reference array before.
     [Fact]

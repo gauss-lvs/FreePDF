@@ -11,52 +11,167 @@ namespace PdfSharp.Pdf.Forms
     /// <summary>
     /// Builds the normal appearance (/AP /N) of text and choice field widgets from the field value, the default
     /// appearance (/DA), the alignment (/Q) and the widget's border and background (/MK), as ISO 32000-1 12.7.3.3
-    /// describes for variable text. The text is drawn with the /DA font from the form's default resources (/DR).
+    /// describes for variable text. The text is drawn with the /DA font from the form's default resources (/DR), or,
+    /// when that font cannot write the text, with a font that FreePDF embeds (<see cref="EmbeddedFieldFont"/>).
     /// </summary>
     static class FieldAppearance
     {
         const double Padding = 2;
 
         /// <summary>
-        /// True if the appearance can be built: the /DA names a font in /DR that FreePDF can write the text with.
+        /// How a field's content is drawn, once that is decided: the font, the size and colour of the default
+        /// appearance, the alignment, and the text as it is written.
         /// </summary>
-        public static bool CanBuild(PdfFormTextFieldBase field, FieldContent content)
+        internal sealed class Drawing(PdfFormTextFieldBase field, FieldFont font, double fontSize, string color, int alignment,
+            FieldContent content)
         {
-            var form = field.Owner.Catalog.GetAcroForm();
-            var da = Inherited(field, "/DA") ?? form?.Elements.GetString("/DA") ?? "";
-            if (!TryParseDefaultAppearance(da, out var fontName, out _, out _))
-                return false;
-            return FindFont(field, form, fontName)?.Value is PdfDictionary font && CanEncode(font, content.AllText);
+            /// <summary>
+            /// True if the text is written with a font that FreePDF embeds, as four hexadecimal digits a character.
+            /// </summary>
+            public bool UsesEmbeddedFont => font is EmbeddedFieldFont;
+
+            /// <summary>
+            /// Builds the normal appearance of every widget of the field.
+            /// </summary>
+            public void Apply()
+            {
+                foreach (var widget in field.GetWidgets())
+                    Build(widget, font, fontSize, color, alignment, field, content);
+            }
         }
 
         /// <summary>
-        /// Updates every widget of the field. Returns false if the appearance cannot be built (no usable /DA font, or
-        /// text the font cannot encode); the caller then decides between NeedAppearances and an error.
+        /// Decides how the content is drawn. Null if FreePDF cannot draw it: the default appearance names no font of
+        /// the form's default resources, or neither that font nor an embedded one can write the text. The caller then
+        /// chooses between NeedAppearances and an error; <paramref name="reason"/> says why the embedded font was
+        /// not used, when that was tried.
         /// </summary>
-        public static bool TryUpdate(PdfFormTextFieldBase field, FieldContent content)
+        public static Drawing? Plan(PdfFormTextFieldBase field, FieldContent content, out string? reason)
         {
+            reason = null;
             var form = field.Owner.Catalog.GetAcroForm();
             var da = Inherited(field, "/DA") ?? form?.Elements.GetString("/DA") ?? "";
             if (!TryParseDefaultAppearance(da, out var fontName, out var fontSize, out var color))
-                return false;
+                return null;
             var fontRef = FindFont(field, form, fontName);
-            if (fontRef?.Value is not PdfDictionary font || !CanEncode(font, content.AllText))
-                return false;
-
+            var ownFont = fontRef?.Value as PdfDictionary;
             var alignment = (int)InheritedInteger(field, "/Q", form);
-            foreach (var widget in field.GetWidgets())
-                Build(widget, font, fontRef, fontName, fontSize, color, alignment, field, content);
+
+            // The form's own font, for a value that it can write as the value is.
+            if (ownFont != null && CanEncode(ownFont, content.AllText))
+                return new Drawing(field, new SimpleFieldFont(fontName, fontRef!, ownFont), fontSize, color, alignment, content);
+
+            // Composed characters: "e" and a combining acute accent are one character of WinAnsi, and one glyph.
+            var composed = content.Composed();
+            if (ownFont != null && CanEncode(ownFont, composed.AllText))
+                return new Drawing(field, new SimpleFieldFont(fontName, fontRef!, ownFont), fontSize, color, alignment, composed);
+
+            // An embedded font in place of the form's own. Without a font of the form's there is none to take the
+            // place of, unless the caller named a family.
+            var family = form?.FallbackFontFamily;
+            if (ownFont == null && family == null)
+                return null;
+            if (!TryGetLikeness(ownFont, out var likeFamily, out var bold, out var italic))
+                return null;
+
+            var text = composed.AllText;
+            int unshaped = FirstCharacterThatNeedsShaping(text);
+            if (unshaped >= 0)
+            {
+                reason = Invariant($"U+{unshaped:X4} belongs to a script that needs shaping or right-to-left order, which FreePDF does not do");
+                return null;
+            }
+
+            var embedded = EmbeddedFieldFont.TryCreate(field.Owner, family ?? likeFamily, bold, italic);
+            if (embedded == null && family == null && likeFamily != DefaultFamily)
+                embedded = EmbeddedFieldFont.TryCreate(field.Owner, DefaultFamily, bold, italic);
+            if (embedded == null)
+            {
+                reason = $"no font was found for the family '{Short(family ?? likeFamily)}'";
+                return null;
+            }
+            int missing = embedded.FirstCharacterWithoutGlyph(text);
+            if (missing >= 0)
+            {
+                reason = Invariant($"the font '{Short(embedded.FamilyName)}' has no glyph for U+{missing:X4}");
+                return null;
+            }
+            return new Drawing(field, embedded, fontSize, color, alignment, composed);
+        }
+
+        const string DefaultFamily = "Arial";
+
+        // A name from the file or the caller, shortened for a message.
+        static string Short(string name) => name.Length <= 64 ? name : name.Substring(0, 64) + "…";
+
+        /// <summary>
+        /// The family and style of an embedded font that looks like the form's own font, judged by its /BaseFont: Arial
+        /// for Helvetica, Times New Roman for Times, Courier New for Courier, each of which the font resolvers know or
+        /// replace by a font of the same widths; any other name without its subset tag and style. False for Symbol
+        /// and ZapfDingbats, whose characters are no text.
+        /// </summary>
+        static bool TryGetLikeness(PdfDictionary? ownFont, out string family, out bool bold, out bool italic)
+        {
+            family = DefaultFamily;
+            bold = italic = false;
+            if (ownFont == null)
+                return true;
+            // (GetName gives "/" for a missing entry.)
+            var name = ownFont.Elements.GetName("/BaseFont").TrimStart('/');
+            if (name.Length > 7 && name[6] == '+')
+                name = name.Substring(7);
+            if (name is "Symbol" or "ZapfDingbats")
+                return false;
+            bold = name.IndexOf("Bold", StringComparison.OrdinalIgnoreCase) >= 0;
+            italic = name.IndexOf("Italic", StringComparison.OrdinalIgnoreCase) >= 0
+                     || name.IndexOf("Oblique", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (name.Length == 0 || name.StartsWith("Helvetica", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("Arial", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (name.StartsWith("Times", StringComparison.OrdinalIgnoreCase))
+                family = "Times New Roman";
+            else if (name.StartsWith("Courier", StringComparison.OrdinalIgnoreCase))
+                family = "Courier New";
+            else
+            {
+                int end = name.IndexOfAny(['-', ',']);
+                family = end > 0 ? name.Substring(0, end) : name;
+            }
             return true;
         }
 
-        static void Build(PdfDictionary widget, PdfDictionary font, PdfReference fontRef, string fontName, double fontSize,
-            string color, int alignment, PdfFormField field, FieldContent content)
+        /// <summary>
+        /// The first character of a script that is written from right to left or whose glyphs depend on their
+        /// neighbours (Hebrew, Arabic, Syriac, Thaana, N'Ko and the other right-to-left blocks, the Indic scripts,
+        /// and their presentation forms), or -1. FreePDF writes one glyph for each character from left to right,
+        /// which shows such text wrongly.
+        /// </summary>
+        static int FirstCharacterThatNeedsShaping(string text)
+        {
+            for (int index = 0; index < text.Length; index++)
+            {
+                int codePoint = text[index];
+                if (Char.IsHighSurrogate(text[index]) && index + 1 < text.Length && Char.IsLowSurrogate(text[index + 1]))
+                    codePoint = Char.ConvertToUtf32(text[index], text[++index]);
+                bool needsShaping = codePoint is >= 0x0590 and <= 0x08FF        // Hebrew to Arabic Extended-A
+                    or >= 0x0900 and <= 0x0DFF                                   // Devanagari to Sinhala
+                    or >= 0xFB1D and <= 0xFDFF                                   // Hebrew and Arabic presentation forms A
+                    or >= 0xFE70 and <= 0xFEFF                                   // Arabic presentation forms B
+                    or >= 0x10800 and <= 0x10FFF                                 // right-to-left scripts of plane 1
+                    or >= 0x1E800 and <= 0x1EFFF;                                // Mende Kikakui to Arabic mathematical
+                if (needsShaping)
+                    return codePoint;
+            }
+            return -1;
+        }
+
+        static void Build(PdfDictionary widget, FieldFont font, double fontSize, string color, int alignment,
+            PdfFormField field, FieldContent content)
         {
             if (!widget.Elements.TryGetRectangle(PdfAnnotation.Keys.Rect, out var rect))
                 return;
             double width = Math.Abs(rect.X2 - rect.X1);
             double height = Math.Abs(rect.Y2 - rect.Y1);
-            var widths = new FontWidths(font);
             var stream = new StringBuilder();
 
             var mk = widget.Elements.GetDictionary("/MK");
@@ -73,11 +188,11 @@ namespace PdfSharp.Pdf.Forms
             stream.Append(Invariant($"{inset - 1} {inset - 1} {width - 2 * inset + 2} {height - 2 * inset + 2} re W n\n"));
 
             if (content.Options != null)
-                AppendListBox(stream, widths, fontName, fontSize, color, width, height, inset, content);
+                AppendListBox(stream, font, fontSize, color, width, height, inset, content);
             else if (field.TestFlag(PdfFormFieldFlags.Multiline))
-                AppendLines(stream, widths, fontName, fontSize, color, alignment, width, height, inset, content.Text);
+                AppendLines(stream, font, fontSize, color, alignment, width, height, inset, content.Text);
             else
-                AppendSingleLine(stream, widths, fontName, fontSize, color, alignment, width, height, inset, content.Text);
+                AppendSingleLine(stream, font, fontSize, color, alignment, width, height, inset, content.Text);
 
             stream.Append("Q\nEMC\n");
 
@@ -86,7 +201,7 @@ namespace PdfSharp.Pdf.Forms
             appearance.Elements.SetName("/Subtype", "/Form");
             appearance.Elements["/BBox"] = new PdfRectangle(0, 0, width, height);
             var fonts = new PdfDictionary(field.Owner);
-            fonts.Elements[fontName] = fontRef;
+            fonts.Elements[font.ResourceName] = font.Reference;
             var resources = new PdfDictionary(field.Owner);
             resources.Elements["/Font"] = fonts;
             appearance.Elements["/Resources"] = resources;
@@ -98,7 +213,7 @@ namespace PdfSharp.Pdf.Forms
             widget.Elements["/AP"] = ap;
         }
 
-        static void AppendSingleLine(StringBuilder stream, FontWidths widths, string fontName, double fontSize, string color,
+        static void AppendSingleLine(StringBuilder stream, FieldFont font, double fontSize, string color,
             int alignment, double width, double height, double inset, string text)
         {
             double available = width - 2 * inset;
@@ -107,36 +222,36 @@ namespace PdfSharp.Pdf.Forms
             {
                 // Auto size (0): fit the height, then shrink to the width.
                 size = Math.Min(12, (height - 2 * inset) * 0.8);
-                double natural = widths.Measure(text, size);
+                double natural = font.Measure(text, size);
                 if (natural > available && natural > 0)
                     size *= available / natural;
             }
-            double x = AlignedX(alignment, widths.Measure(text, size), width, inset);
+            double x = AlignedX(alignment, font.Measure(text, size), width, inset);
             double y = (height - size * 0.7) / 2;
-            stream.Append(Invariant($"BT\n{fontName} {size} Tf {color}\n{x} {y} Td\n"));
-            stream.Append(Literal(text)).Append(" Tj\nET\n");
+            stream.Append(Invariant($"BT\n{font.ResourceName} {size} Tf {color}\n{x} {y} Td\n"));
+            stream.Append(font.Operand(text)).Append(" Tj\nET\n");
         }
 
-        static void AppendLines(StringBuilder stream, FontWidths widths, string fontName, double fontSize, string color,
+        static void AppendLines(StringBuilder stream, FieldFont font, double fontSize, string color,
             int alignment, double width, double height, double inset, string text)
         {
             double size = fontSize;
             if (size <= 0)
                 size = 12;
             double leading = size * 1.15;
-            var lines = Wrap(text, widths, size, width - 2 * inset);
+            var lines = Wrap(text, font, size, width - 2 * inset);
             double y = height - inset - size;
-            stream.Append(Invariant($"BT\n{fontName} {size} Tf {color}\n"));
+            stream.Append(Invariant($"BT\n{font.ResourceName} {size} Tf {color}\n"));
             foreach (var line in lines)
             {
-                double x = AlignedX(alignment, widths.Measure(line, size), width, inset);
-                stream.Append(Invariant($"1 0 0 1 {x} {y} Tm\n")).Append(Literal(line)).Append(" Tj\n");
+                double x = AlignedX(alignment, font.Measure(line, size), width, inset);
+                stream.Append(Invariant($"1 0 0 1 {x} {y} Tm\n")).Append(font.Operand(line)).Append(" Tj\n");
                 y -= leading;
             }
             stream.Append("ET\n");
         }
 
-        static void AppendListBox(StringBuilder stream, FontWidths widths, string fontName, double fontSize, string color,
+        static void AppendListBox(StringBuilder stream, FieldFont font, double fontSize, string color,
             double width, double height, double inset, FieldContent content)
         {
             double size = fontSize;
@@ -153,8 +268,8 @@ namespace PdfSharp.Pdf.Forms
                 // Selected options are highlighted as Acrobat does.
                 if (content.SelectedIndices.Contains(index))
                     stream.Append(Invariant($"0.6 0.75 0.86 rg {inset - 1} {lineTop - leading} {width - 2 * inset + 2} {leading} re f\n"));
-                stream.Append(Invariant($"BT\n{fontName} {size} Tf {color}\n{inset} {lineTop - size} Td\n"));
-                stream.Append(Literal(options[index])).Append(" Tj\nET\n");
+                stream.Append(Invariant($"BT\n{font.ResourceName} {size} Tf {color}\n{inset} {lineTop - size} Td\n"));
+                stream.Append(font.Operand(options[index])).Append(" Tj\nET\n");
             }
         }
 
@@ -169,17 +284,17 @@ namespace PdfSharp.Pdf.Forms
 
         // Widths add up (no kerning), so each word is measured once and the line's width is kept as it grows: measuring
         // the whole line again for every word made a long value take time that grew with its square.
-        static List<string> Wrap(string text, FontWidths widths, double size, double available)
+        static List<string> Wrap(string text, FieldFont font, double size, double available)
         {
             var lines = new List<string>();
-            double space = widths.Measure(" ", size);
+            double space = font.Measure(" ", size);
             foreach (var paragraph in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
             {
                 var line = new StringBuilder();
                 double lineWidth = 0;
                 foreach (var word in paragraph.Split(' '))
                 {
-                    double wordWidth = widths.Measure(word, size);
+                    double wordWidth = font.Measure(word, size);
                     if (line.Length > 0 && lineWidth + space + wordWidth > available)
                     {
                         lines.Add(line.ToString());
@@ -222,22 +337,6 @@ namespace PdfSharp.Pdf.Forms
         /// </summary>
         internal static long SizePerField(PdfFormTextFieldBase field)
             => 2L * (Inherited(field, "/DA") ?? field.Owner.Catalog.GetAcroForm()?.Elements.GetString("/DA") ?? "").Length;
-
-        /// <summary>
-        /// Writes the text as a PDF literal string in the font's single-byte (WinAnsi) encoding.
-        /// </summary>
-        static string Literal(string text)
-        {
-            var bytes = PdfEncoders.WinAnsiEncoding.GetBytes(text);
-            var literal = new StringBuilder("(");
-            foreach (var b in bytes)
-            {
-                if (b is (byte)'(' or (byte)')' or (byte)'\\')
-                    literal.Append('\\');
-                literal.Append((char)b);
-            }
-            return literal.Append(')').ToString();
-        }
 
         /// <summary>
         /// True if the font is a simple font whose encoding FreePDF writes (WinAnsi, or the standard encoding of a
@@ -385,6 +484,26 @@ namespace PdfSharp.Pdf.Forms
 
         /// <summary>The length of <see cref="AllText"/>, without joining the options.</summary>
         public long TextLength => Options == null ? Text.Length : Options.Sum(option => (long)option.Length) + Math.Max(0, Options.Count - 1);
+
+        /// <summary>
+        /// The content with composed characters (Unicode normalisation form C): a letter and a combining accent
+        /// become the one character that fonts and encodings have for them.
+        /// </summary>
+        public FieldContent Composed()
+            => new() { Text = Compose(Text), Options = Options?.Select(Compose).ToList(), SelectedIndices = SelectedIndices };
+
+        static string Compose(string text)
+        {
+            try
+            {
+                return text.IsNormalized(NormalizationForm.FormC) ? text : text.Normalize(NormalizationForm.FormC);
+            }
+            catch (ArgumentException)
+            {
+                // A text with half a surrogate pair cannot be normalised. It is drawn as it is, if a font has it.
+                return text;
+            }
+        }
     }
 
     /// <summary>

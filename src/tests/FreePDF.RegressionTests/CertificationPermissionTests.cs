@@ -51,7 +51,16 @@ public class CertificationPermissionTests
 
     static PdfFormFields Fields(PdfDocument document) => document.Catalog.GetAcroForm()!.Fields;
 
+    // The test fonts, for the value that Helvetica cannot write.
+    public CertificationPermissionTests() => TestFonts.Initialize();
+
     static readonly Action<PdfDocument> FillName = document => ((PdfFormTextField)Fields(document)["name"]!).Text = "Ada";
+    // A value outside WinAnsi: its appearance brings an embedded font, with its font program, into the update.
+    static readonly Action<PdfDocument> FillNameWithEmbeddedFont = document =>
+    {
+        document.Catalog.GetAcroForm()!.FallbackFontFamily = "FreePDF Supplementary";
+        ((PdfFormTextField)Fields(document)["name"]!).Text = "ŁAŃ";
+    };
     static readonly Action<PdfDocument> FillCity = document => ((PdfFormTextField)Fields(document)["address.city"]!).Text = "Oslo";
     static readonly Action<PdfDocument> Comment = document => document.Pages[0].Annotations.Add(
         new PdfTextAnnotation(document) { Contents = "New", Rectangle = new PdfRectangle(new XRect(100, 100, 20, 20)) });
@@ -111,6 +120,7 @@ public class CertificationPermissionTests
     {
         // change, P, allowed
         { "fill", 1, false }, { "fill", 2, true }, { "fill", 3, true },
+        { "fill-embedded-font", 1, false }, { "fill-embedded-font", 2, true }, { "fill-embedded-font", 3, true },
         { "fill-kid", 1, false }, { "fill-kid", 2, true }, { "fill-kid", 3, true },
         { "sign", 1, false }, { "sign", 2, true }, { "sign", 3, true },
         { "sign-pades", 1, false }, { "sign-pades", 2, true }, { "sign-pades", 3, true },
@@ -126,6 +136,7 @@ public class CertificationPermissionTests
     static Action<PdfDocument> Change(string name) => name switch
     {
         "fill" => FillName,
+        "fill-embedded-font" => FillNameWithEmbeddedFont,
         "fill-kid" => FillCity,
         "sign" => Sign,
         "sign-pades" => SignPades,
@@ -147,6 +158,30 @@ public class CertificationPermissionTests
             Allowed(Certified(p), Change(change));
         else
             Refused(Certified(p), Change(change));
+    }
+
+    // The update that fills a certified form with a value outside WinAnsi carries the whole embedded font: the Type 0
+    // font, its descendant with the font program, and the ToUnicode map. The form's own resources stay as they are.
+    [Fact]
+    public void Filling_a_certified_form_with_an_embedded_font_writes_the_font_into_the_update()
+    {
+        var original = Certified(2);
+
+        var result = Save(original, FillNameWithEmbeddedFont);
+
+        Assert.Equal(original, result.Take(original.Length).ToArray());
+        using var reopened = PdfReader.Open(new MemoryStream(result), PdfDocumentOpenMode.Import);
+        var name = Fields(reopened)["name"]!;
+        var appearance = name.Elements.GetDictionary("/AP")!.Elements.GetDictionary("/N")!;
+        Assert.Matches(@"<[0-9A-F]{12}> Tj", Latin1(appearance.Stream!.UnfilteredValue));
+        var fonts = appearance.Elements.GetDictionary("/Resources")!.Elements.GetDictionary("/Font")!;
+        var font = fonts.Elements.GetDictionary(Assert.Single(fonts.Elements.Keys))!;
+        Assert.Equal("/Type0", font.Elements.GetName("/Subtype"));
+        Assert.NotNull(font.Elements.GetDictionary("/ToUnicode"));
+        var descendant = font.Elements.GetArray("/DescendantFonts")!.Elements.GetDictionary(0)!;
+        Assert.NotNull(descendant.Elements.GetDictionary("/FontDescriptor")!.Elements.GetDictionary("/FontFile2"));
+        Assert.Equal(["/Helv"], reopened.Catalog.GetAcroForm()!.Elements.GetDictionary("/DR")!.Elements.GetDictionary("/Font")!.Elements.Keys);
+        Assert.False(reopened.Catalog.GetAcroForm()!.NeedAppearances);
     }
 
     // P=1 ("no changes") permits validation data and document time-stamps only (ISO 32000-2 12.8.2.2). The fixture has
