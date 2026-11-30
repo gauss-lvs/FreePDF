@@ -44,6 +44,8 @@ namespace PdfSharp.Pdf.Forms
             int failed = 0;
             string? firstReason = null;
             long planned = 0;
+            // One lookup of a font family for the whole form, also of a family that is not found.
+            var fonts = new FieldFontCache();
             foreach (var field in form.Fields.GetAllFields())
             {
                 var content = field.CurrentContent();
@@ -57,7 +59,7 @@ namespace PdfSharp.Pdf.Forms
                 int widgets = Math.Max(1, field.GetWidgets().Count());
                 planned += FieldAppearance.SizePerField(textField) + FieldAppearance.SizePerWidget(textField, content) * widgets;
                 ThrowIfTooMuch(planned);
-                var drawing = FieldAppearance.Plan(textField, content, out var reason);
+                var drawing = FieldAppearance.Plan(textField, content, out var reason, fonts);
                 if (drawing != null)
                 {
                     // An embedded font writes a character as four hexadecimal digits, not as one byte.

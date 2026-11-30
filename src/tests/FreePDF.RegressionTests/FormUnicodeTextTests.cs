@@ -229,19 +229,173 @@ public class FormUnicodeTextTests
         AssertLeftToTheViewer(document, Polish, "the font 'FreePDF Synthetic' has no glyph for U+0141");
     }
 
-    // Hebrew, Arabic and Devanagari, and Arabic presentation forms: FreePDF neither reorders nor shapes, so it does not
-    // draw them, whatever glyphs a font has.
+    // FreePDF writes one glyph for each character from left to right. It draws the scripts for which that is right
+    // (Latin, Greek, Cyrillic, Armenian, Georgian, Chinese, Japanese, Korean syllables, and symbols) and no other
+    // character, whatever glyphs a font has: Hebrew and Arabic need another order, Arabic, the Indic scripts, Khmer,
+    // Myanmar, Thai and Mongolian need other glyphs or positions than their characters name, a combining mark that
+    // is left after composing needs a position, and the controls of the bidirectional algorithm ask for an order.
     [Theory]
-    [InlineData("שלום", "U+05E9")]
-    [InlineData("A سلام", "U+0633")]
-    [InlineData("नमस्ते", "U+0928")]
-    [InlineData("ﻻ", "U+FEFB")]
-    public void Text_that_needs_shaping_or_right_to_left_order_is_left_to_the_viewer(string value, string character)
+    [InlineData("שלום", "U+05E9")]                    // Hebrew
+    [InlineData("A سلام", "U+0633")]                   // Arabic
+    [InlineData("नमस्ते", "U+0928")]        // Devanagari
+    [InlineData("ﻻ", "U+FEFB")]                                       // an Arabic presentation form
+    [InlineData("ក្ក", "U+1780")]                           // Khmer with a subscript consonant
+    [InlineData("ကြ", "U+1000")]                                 // Myanmar
+    [InlineData("กิ", "U+0E01")]                                 // Thai with a vowel above
+    [InlineData("ᠠ", "U+1820")]                                       // Mongolian
+    [InlineData("ཀྐ", "U+0F40")]                                 // a Tibetan stack
+    [InlineData("AŁ́", "U+0301")]                                // a combining accent that composing leaves
+    [InlineData("‮AŁ‬", "U+202E")]                          // right-to-left override
+    [InlineData("A‍Ł", "U+200D")]                                // zero width joiner
+    [InlineData("Ł😀", "U+1F600")]                          // an emoji, which the test font has
+    public void Text_outside_the_scripts_that_are_drawn_is_left_to_the_viewer(string value, string character)
     {
         using var document = Open();
         document.Catalog.GetAcroForm()!.FallbackFontFamily = Supplementary;
 
-        AssertLeftToTheViewer(document, value, character + " belongs to a script that needs shaping or right-to-left order");
+        AssertLeftToTheViewer(document, value, character + " is not of a script that FreePDF draws");
+    }
+
+    // A character beyond U+FFFF takes two UTF-16 code units and one glyph index: a mathematical bold A.
+    [Fact]
+    public void A_character_beyond_the_basic_plane_is_one_glyph()
+    {
+        using var document = Open();
+        document.Catalog.GetAcroForm()!.FallbackFontFamily = Supplementary;
+        var name = (PdfFormTextField)Fields(document)["name"]!;
+
+        name.Text = "Ł𝐀";
+
+        Assert.Matches(@"<[0-9A-F]{8}> Tj", Content(name));
+        document.Flatten();
+        using var reopened = SaveAndReopen(document);
+        Assert.Contains("Ł𝐀", PdfSharp.Pdf.Content.Text.PdfTextExtractor.GetText(reopened.Pages[0]));
+    }
+
+    // A line break is a break only in a multiline text field. Elsewhere it would be drawn as the font's glyph for a
+    // missing character.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_line_break_is_drawn_only_as_a_break_of_a_multiline_field(bool multiline)
+    {
+        using var document = Open();
+        var form = document.Catalog.GetAcroForm()!;
+        form.FallbackFontFamily = Supplementary;
+        var name = (PdfFormTextField)form.Fields["name"]!;
+        if (multiline)
+            name.SetFlag(PdfFormFieldFlags.Multiline);
+
+        name.Text = "Ł\r\nA";
+
+        if (multiline)
+        {
+            Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(Content(name), @"<[0-9A-F]{4}> Tj").Count);
+            Assert.DoesNotContain("0000", Content(name));
+        }
+        else
+        {
+            Assert.True(form.NeedAppearances);
+            Assert.Null(name.Elements.GetDictionary("/AP"));
+        }
+    }
+
+    // ZapfDingbats shows a symbol for each character code, so composing "e" and an accent into the code of é would
+    // show another symbol than the two codes the caller gave.
+    [Fact]
+    public void A_symbol_font_does_not_get_composed_text()
+    {
+        using var document = Open();
+        var form = document.Catalog.GetAcroForm()!;
+        var name = (PdfFormTextField)form.Fields["name"]!;
+        name.Elements.SetString("/DA", "/ZaDb 12 Tf 0 g");
+
+        name.Text = "é";
+
+        Assert.True(form.NeedAppearances);
+        Assert.Null(name.Elements.GetDictionary("/AP"));
+    }
+
+    // A value that cannot be drawn leaves no object behind: the font is made part of the document when an appearance
+    // is built with it, not when it is looked at.
+    [Fact]
+    public void A_value_that_is_left_to_the_viewer_adds_no_object_to_the_document()
+    {
+        using var document = Open();
+        document.Catalog.GetAcroForm()!.FallbackFontFamily = Supplementary;
+        var name = (PdfFormTextField)Fields(document)["name"]!;
+        int objects = document.Internals.GetAllObjects().Length;
+
+        name.Text = "ŁAB";
+
+        Assert.Equal(objects, document.Internals.GetAllObjects().Length);
+    }
+
+    // Flattening that refuses because of one field has built nothing for the fields before it.
+    [Fact]
+    public void A_refused_flatten_adds_no_object_to_the_document()
+    {
+        using var document = Open();
+        var form = document.Catalog.GetAcroForm()!;
+        form.FallbackFontFamily = Supplementary;
+        // Values as a file has them that leaves the appearances to the viewer: "name" can be drawn, "address.city" not.
+        form.Fields["name"]!.Elements.SetString("/V", Polish);
+        form.Fields["address"]!.Elements.SetString("/V", "ש");
+        form.NeedAppearances = true;
+        int objects = document.Internals.GetAllObjects().Length;
+
+        Assert.Throws<InvalidOperationException>(() => document.Flatten());
+
+        Assert.Equal(objects, document.Internals.GetAllObjects().Length);
+    }
+
+    // The value is in the file without an appearance, as a file has it that asks the viewer to build one: flattening
+    // builds it with the embedded font itself.
+    [Fact]
+    public void Flattening_builds_the_appearance_in_the_embedded_font_for_a_value_without_one()
+    {
+        using var document = Open();
+        var form = document.Catalog.GetAcroForm()!;
+        form.FallbackFontFamily = Supplementary;
+        form.Fields["name"]!.Elements.SetString("/V", Polish);
+        form.NeedAppearances = true;
+
+        document.Flatten();
+        using var reopened = SaveAndReopen(document);
+
+        Assert.Contains(Polish, PdfSharp.Pdf.Content.Text.PdfTextExtractor.GetText(reopened.Pages[0]));
+    }
+
+    // 300 fields share one font whose /Widths array has a million entries. A field's font keeps the widths of the
+    // 256 codes that WinAnsi text can have; it kept a copy of the whole array for every field until all were drawn.
+    [Fact]
+    public void A_long_widths_array_is_not_copied_for_every_field()
+    {
+        const int fields = 300;
+        var refs = String.Join(" ", Enumerable.Range(5, fields).Select(n => $"{n} 0 R"));
+        var objects = new List<string>
+        {
+            $"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{refs}] /NeedAppearances true /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 4 0 R >> >> >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [{refs}] >>",
+            $"<< /Type /Font /Subtype /TrueType /BaseFont /Arial /Encoding /WinAnsiEncoding /FirstChar 0 /Widths [{String.Join(" ", Enumerable.Repeat("500", 1_000_000))}] >>",
+        };
+        for (int index = 0; index < fields; index++)
+            objects.Add($"<< /FT /Tx /T (f{index}) /V (A) /Type /Annot /Subtype /Widget /Rect [10 10 100 30] /P 3 0 R >>");
+        using var document = PdfReader.Open(new MemoryStream(TestPdf.Create(objects.ToArray())), PdfDocumentOpenMode.Modify);
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+#if NET8_0_OR_GREATER
+        long before = GC.GetTotalAllocatedBytes(true);
+#endif
+        document.Flatten();
+
+#if NET8_0_OR_GREATER
+        long allocated = GC.GetTotalAllocatedBytes(true) - before;
+        Assert.True(allocated < 200_000_000, $"{allocated / 1_000_000} MB allocated");
+#endif
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(5), $"took {started.Elapsed}");
+        Assert.Null(document.Catalog.GetAcroForm());
     }
 
     // The default appearance names /Miss, which the form's resources do not have. Nothing takes its place unless the
