@@ -3,6 +3,7 @@
 using System.IO.Compression;
 using System.Text;
 using PdfSharp.Pdf;
+using PdfSharp.Pdf.Forms;
 using PdfSharp.Pdf.IO;
 using Xunit;
 
@@ -799,5 +800,40 @@ public class HostileSizeTests
         Assert.True(started.Elapsed < TimeSpan.FromSeconds(5), $"took {started.Elapsed}");
         var xObjects = document.Pages[0].Elements.GetDictionary("/Resources")!.Elements.GetDictionary("/XObject")!;
         Assert.Equal(count, xObjects.Elements.Count);
+    }
+
+    // A list box whose options are all selected, with an optional /I array.
+    static byte[] ListBoxFile(int count, bool indices)
+    {
+        var options = string.Join(" ", Enumerable.Range(0, count).Select(n => $"(o{n})"));
+        var selected = indices ? $"/I [{string.Join(" ", Enumerable.Range(0, count))}]" : "";
+        return TestPdf.Create(new[]
+        {
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DA (/Helv 10 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>",
+            $"<< /FT /Ch /Ff 2097152 /T (list) /Opt [{options}] /V [{options}] {selected} /Type /Annot /Subtype /Widget /Rect [20 20 160 100] /P 3 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        });
+    }
+
+    // A list box with 32,000 options that are all selected, a file of 541 KiB: every read of the selection looked each
+    // value up in the list of options and in the list of the indices chosen so far, 3.6 s for one read. The time now
+    // grows with the number of options and values.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Reading_a_list_box_selection_takes_time_in_proportion_to_its_options(bool indices)
+    {
+        const int count = 32_000;
+        using var document = PdfReader.Open(new MemoryStream(ListBoxFile(count, indices)), PdfDocumentOpenMode.Modify);
+        var list = (PdfFormListBoxField)document.Catalog.GetAcroForm()!.Fields["list"]!;
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        for (int read = 0; read < 10; read++)
+            Assert.Equal(0, list.SelectedIndex);
+        document.Flatten();
+
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(5), $"took {started.Elapsed}");
     }
 }

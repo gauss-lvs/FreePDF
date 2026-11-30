@@ -167,27 +167,48 @@ namespace PdfSharp.Pdf.Forms
             var selected = new List<int>();
             if (values.Count == 0)
                 return selected;
+            // Looked up by hash: searching the lists for every value and index took time that grew with the number
+            // of options times the number of values.
+            var wanted = new HashSet<string>(values, StringComparer.Ordinal);
+            var chosen = new HashSet<int>();
+            var covered = new HashSet<string>(StringComparer.Ordinal);
             if (GetElementsValue<PdfArray>("/I") is { } indices)
             {
                 for (var position = 0; position < indices.Elements.Count; position++)
                 {
                     if (indices.Elements.TryGetInteger(position, out var index) && index >= 0 && index < options.Count
-                        && values.Contains(options[index].Export) && !selected.Contains(index))
+                        && wanted.Contains(options[index].Export) && chosen.Add(index))
                     {
                         selected.Add(index);
+                        covered.Add(options[index].Export);
                     }
                 }
             }
+            Dictionary<string, int>? firstByExport = null;
             foreach (var value in values)
             {
-                if (selected.Any(index => options[index].Export == value))
+                if (!covered.Add(value))
                     continue;
-                var index = options.FindIndex(option => option.Export == value);
-                if (index >= 0)
+                firstByExport ??= FirstIndexByExport(options);
+                if (firstByExport.TryGetValue(value, out var index))
                     selected.Add(index);
             }
             selected.Sort();
             return selected;
+        }
+
+        /// <summary>
+        /// The index of the first option with each export value.
+        /// </summary>
+        static Dictionary<string, int> FirstIndexByExport(List<(string Export, string Display)> options)
+        {
+            var first = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var index = 0; index < options.Count; index++)
+            {
+                if (!first.ContainsKey(options[index].Export))
+                    first.Add(options[index].Export, index);
+            }
+            return first;
         }
 
         List<(string Export, string Display)> ReadOptions()
