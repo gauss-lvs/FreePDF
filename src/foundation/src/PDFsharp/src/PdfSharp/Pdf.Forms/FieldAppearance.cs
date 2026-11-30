@@ -44,19 +44,19 @@ namespace PdfSharp.Pdf.Forms
                 return false;
 
             var alignment = (int)InheritedInteger(field, "/Q", form);
+            var drawnWith = new SimpleFieldFont(fontName, fontRef, font);
             foreach (var widget in field.GetWidgets())
-                Build(widget, font, fontRef, fontName, fontSize, color, alignment, field, content);
+                Build(widget, drawnWith, fontSize, color, alignment, field, content);
             return true;
         }
 
-        static void Build(PdfDictionary widget, PdfDictionary font, PdfReference fontRef, string fontName, double fontSize,
-            string color, int alignment, PdfFormField field, FieldContent content)
+        static void Build(PdfDictionary widget, FieldFont font, double fontSize, string color, int alignment,
+            PdfFormField field, FieldContent content)
         {
             if (!widget.Elements.TryGetRectangle(PdfAnnotation.Keys.Rect, out var rect))
                 return;
             double width = Math.Abs(rect.X2 - rect.X1);
             double height = Math.Abs(rect.Y2 - rect.Y1);
-            var widths = new FontWidths(font);
             var stream = new StringBuilder();
 
             var mk = widget.Elements.GetDictionary("/MK");
@@ -73,11 +73,11 @@ namespace PdfSharp.Pdf.Forms
             stream.Append(Invariant($"{inset - 1} {inset - 1} {width - 2 * inset + 2} {height - 2 * inset + 2} re W n\n"));
 
             if (content.Options != null)
-                AppendListBox(stream, widths, fontName, fontSize, color, width, height, inset, content);
+                AppendListBox(stream, font, fontSize, color, width, height, inset, content);
             else if (field.TestFlag(PdfFormFieldFlags.Multiline))
-                AppendLines(stream, widths, fontName, fontSize, color, alignment, width, height, inset, content.Text);
+                AppendLines(stream, font, fontSize, color, alignment, width, height, inset, content.Text);
             else
-                AppendSingleLine(stream, widths, fontName, fontSize, color, alignment, width, height, inset, content.Text);
+                AppendSingleLine(stream, font, fontSize, color, alignment, width, height, inset, content.Text);
 
             stream.Append("Q\nEMC\n");
 
@@ -86,7 +86,7 @@ namespace PdfSharp.Pdf.Forms
             appearance.Elements.SetName("/Subtype", "/Form");
             appearance.Elements["/BBox"] = new PdfRectangle(0, 0, width, height);
             var fonts = new PdfDictionary(field.Owner);
-            fonts.Elements[fontName] = fontRef;
+            fonts.Elements[font.ResourceName] = font.Reference;
             var resources = new PdfDictionary(field.Owner);
             resources.Elements["/Font"] = fonts;
             appearance.Elements["/Resources"] = resources;
@@ -98,7 +98,7 @@ namespace PdfSharp.Pdf.Forms
             widget.Elements["/AP"] = ap;
         }
 
-        static void AppendSingleLine(StringBuilder stream, FontWidths widths, string fontName, double fontSize, string color,
+        static void AppendSingleLine(StringBuilder stream, FieldFont font, double fontSize, string color,
             int alignment, double width, double height, double inset, string text)
         {
             double available = width - 2 * inset;
@@ -107,36 +107,36 @@ namespace PdfSharp.Pdf.Forms
             {
                 // Auto size (0): fit the height, then shrink to the width.
                 size = Math.Min(12, (height - 2 * inset) * 0.8);
-                double natural = widths.Measure(text, size);
+                double natural = font.Measure(text, size);
                 if (natural > available && natural > 0)
                     size *= available / natural;
             }
-            double x = AlignedX(alignment, widths.Measure(text, size), width, inset);
+            double x = AlignedX(alignment, font.Measure(text, size), width, inset);
             double y = (height - size * 0.7) / 2;
-            stream.Append(Invariant($"BT\n{fontName} {size} Tf {color}\n{x} {y} Td\n"));
-            stream.Append(Literal(text)).Append(" Tj\nET\n");
+            stream.Append(Invariant($"BT\n{font.ResourceName} {size} Tf {color}\n{x} {y} Td\n"));
+            stream.Append(font.Operand(text)).Append(" Tj\nET\n");
         }
 
-        static void AppendLines(StringBuilder stream, FontWidths widths, string fontName, double fontSize, string color,
+        static void AppendLines(StringBuilder stream, FieldFont font, double fontSize, string color,
             int alignment, double width, double height, double inset, string text)
         {
             double size = fontSize;
             if (size <= 0)
                 size = 12;
             double leading = size * 1.15;
-            var lines = Wrap(text, widths, size, width - 2 * inset);
+            var lines = Wrap(text, font, size, width - 2 * inset);
             double y = height - inset - size;
-            stream.Append(Invariant($"BT\n{fontName} {size} Tf {color}\n"));
+            stream.Append(Invariant($"BT\n{font.ResourceName} {size} Tf {color}\n"));
             foreach (var line in lines)
             {
-                double x = AlignedX(alignment, widths.Measure(line, size), width, inset);
-                stream.Append(Invariant($"1 0 0 1 {x} {y} Tm\n")).Append(Literal(line)).Append(" Tj\n");
+                double x = AlignedX(alignment, font.Measure(line, size), width, inset);
+                stream.Append(Invariant($"1 0 0 1 {x} {y} Tm\n")).Append(font.Operand(line)).Append(" Tj\n");
                 y -= leading;
             }
             stream.Append("ET\n");
         }
 
-        static void AppendListBox(StringBuilder stream, FontWidths widths, string fontName, double fontSize, string color,
+        static void AppendListBox(StringBuilder stream, FieldFont font, double fontSize, string color,
             double width, double height, double inset, FieldContent content)
         {
             double size = fontSize;
@@ -153,8 +153,8 @@ namespace PdfSharp.Pdf.Forms
                 // Selected options are highlighted as Acrobat does.
                 if (content.SelectedIndices.Contains(index))
                     stream.Append(Invariant($"0.6 0.75 0.86 rg {inset - 1} {lineTop - leading} {width - 2 * inset + 2} {leading} re f\n"));
-                stream.Append(Invariant($"BT\n{fontName} {size} Tf {color}\n{inset} {lineTop - size} Td\n"));
-                stream.Append(Literal(options[index])).Append(" Tj\nET\n");
+                stream.Append(Invariant($"BT\n{font.ResourceName} {size} Tf {color}\n{inset} {lineTop - size} Td\n"));
+                stream.Append(font.Operand(options[index])).Append(" Tj\nET\n");
             }
         }
 
@@ -169,17 +169,17 @@ namespace PdfSharp.Pdf.Forms
 
         // Widths add up (no kerning), so each word is measured once and the line's width is kept as it grows: measuring
         // the whole line again for every word made a long value take time that grew with its square.
-        static List<string> Wrap(string text, FontWidths widths, double size, double available)
+        static List<string> Wrap(string text, FieldFont font, double size, double available)
         {
             var lines = new List<string>();
-            double space = widths.Measure(" ", size);
+            double space = font.Measure(" ", size);
             foreach (var paragraph in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
             {
                 var line = new StringBuilder();
                 double lineWidth = 0;
                 foreach (var word in paragraph.Split(' '))
                 {
-                    double wordWidth = widths.Measure(word, size);
+                    double wordWidth = font.Measure(word, size);
                     if (line.Length > 0 && lineWidth + space + wordWidth > available)
                     {
                         lines.Add(line.ToString());
@@ -222,22 +222,6 @@ namespace PdfSharp.Pdf.Forms
         /// </summary>
         internal static long SizePerField(PdfFormTextFieldBase field)
             => 2L * (Inherited(field, "/DA") ?? field.Owner.Catalog.GetAcroForm()?.Elements.GetString("/DA") ?? "").Length;
-
-        /// <summary>
-        /// Writes the text as a PDF literal string in the font's single-byte (WinAnsi) encoding.
-        /// </summary>
-        static string Literal(string text)
-        {
-            var bytes = PdfEncoders.WinAnsiEncoding.GetBytes(text);
-            var literal = new StringBuilder("(");
-            foreach (var b in bytes)
-            {
-                if (b is (byte)'(' or (byte)')' or (byte)'\\')
-                    literal.Append('\\');
-                literal.Append((char)b);
-            }
-            return literal.Append(')').ToString();
-        }
 
         /// <summary>
         /// True if the font is a simple font whose encoding FreePDF writes (WinAnsi, or the standard encoding of a
