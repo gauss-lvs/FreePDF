@@ -91,4 +91,88 @@ public class FormUnicodeTextTests
     {
         Assert.Equal(AppearancesOf7170, WinAnsiAppearances());
     }
+
+    // The test font "FreePDF Supplementary" has a space, A, U+0100 to U+0195, U+1D400 and U+1F600, each with a glyph
+    // of its own. Helvetica's WinAnsi has none of these Polish capitals.
+    const string Supplementary = "FreePDF Supplementary";
+    const string Polish = "ŁAŃ ĆAŁA";
+
+    static PdfDocument SaveAndReopen(PdfDocument document)
+    {
+        var saved = new MemoryStream();
+        document.Save(saved, false);
+        return PdfReader.Open(saved, PdfDocumentOpenMode.Import);
+    }
+
+    [Fact]
+    public void A_value_outside_WinAnsi_is_drawn_with_an_embedded_composite_font()
+    {
+        using var document = Open();
+        var form = document.Catalog.GetAcroForm()!;
+        form.FallbackFontFamily = Supplementary;
+        var name = (PdfFormTextField)Fields(document)["name"]!;
+
+        name.Text = Polish;
+
+        Assert.False(form.NeedAppearances);
+        using var reopened = SaveAndReopen(document);
+        var widget = Fields(reopened)["name"]!;
+        // One glyph index of two bytes for each character, as a hexadecimal string.
+        Assert.Matches(@"<[0-9A-F]{32}> Tj", Content(widget));
+        var fonts = Appearance(widget).Elements.GetDictionary("/Resources")!.Elements.GetDictionary("/Font")!;
+        var font = fonts.Elements.GetDictionary(Assert.Single(fonts.Elements.Keys))!;
+        Assert.Equal("/Type0", font.Elements.GetName("/Subtype"));
+        Assert.Equal("/Identity-H", font.Elements.GetName("/Encoding"));
+        Assert.NotNull(font.Elements.GetDictionary("/ToUnicode"));
+        var descendant = font.Elements.GetArray("/DescendantFonts")!.Elements.GetDictionary(0)!;
+        Assert.NotNull(descendant.Elements.GetDictionary("/FontDescriptor")!.Elements.GetDictionary("/FontFile2"));
+    }
+
+    [Fact]
+    public void The_form_s_own_font_and_default_appearance_stay_as_they_are()
+    {
+        using var document = Open();
+        var form = document.Catalog.GetAcroForm()!;
+        form.FallbackFontFamily = Supplementary;
+        var name = (PdfFormTextField)Fields(document)["name"]!;
+
+        name.Text = Polish;
+
+        Assert.Equal("/Helv 12 Tf 0 0 1 rg", name.Elements.GetString("/DA"));
+        Assert.Equal(["/Helv", "/ZaDb"], form.Elements.GetDictionary("/DR")!.Elements.GetDictionary("/Font")!.Elements.Keys);
+        Assert.Equal(Polish, name.Text);
+    }
+
+    [Fact]
+    public void A_flattened_value_outside_WinAnsi_is_read_back_from_the_page()
+    {
+        using var document = Open();
+        document.Catalog.GetAcroForm()!.FallbackFontFamily = Supplementary;
+        ((PdfFormTextField)Fields(document)["name"]!).Text = Polish;
+
+        document.Flatten();
+        using var reopened = SaveAndReopen(document);
+
+        Assert.Contains(Polish, PdfSharp.Pdf.Content.Text.PdfTextExtractor.GetText(reopened.Pages[0]));
+    }
+
+    // The name field is 200 wide with a 2 inset: right-aligned text starts at 198 minus its width in the embedded font.
+    [Fact]
+    public void Text_in_the_embedded_font_is_placed_with_that_font_s_widths()
+    {
+        using var document = Open();
+        document.Catalog.GetAcroForm()!.FallbackFontFamily = Supplementary;
+        var name = (PdfFormTextField)Fields(document)["name"]!;
+        name.Elements.SetInteger("/Q", 2);
+
+        name.Text = Polish;
+
+        using var measure = PdfSharp.Drawing.XGraphics.CreateMeasureContext(new PdfSharp.Drawing.XSize(100, 100),
+            PdfSharp.Drawing.XGraphicsUnit.Point, PdfSharp.Drawing.XPageDirection.Downwards);
+        double width = measure.MeasureString(Polish, new PdfSharp.Drawing.XFont(Supplementary, 12)).Width;
+        Assert.True(width > 10, $"the test font gives a width of {width}");
+        var position = System.Text.RegularExpressions.Regex.Match(Content(name), @"(\S+) \S+ Td");
+        Assert.True(position.Success);
+        Assert.Equal(198 - width, double.Parse(position.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 3);
+    }
 }

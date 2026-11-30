@@ -9,6 +9,10 @@ namespace FreePDF.RegressionTests;
 
 public class FormFillingTests
 {
+    // A value that Helvetica cannot write is drawn with a font that is looked up by family. The test fonts make the
+    // outcome the same on every machine: they have no glyph outside ASCII.
+    public FormFillingTests() => TestFonts.Initialize();
+
     static PdfDocument Open() => PdfReader.Open(new MemoryStream(FormFixture.Create()), PdfDocumentOpenMode.Modify);
 
     [Fact]

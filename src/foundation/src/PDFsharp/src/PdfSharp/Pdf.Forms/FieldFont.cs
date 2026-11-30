@@ -1,6 +1,10 @@
 // FreePDF - MIT licence. See the LICENSE file in the solution root.
 
+using System.Globalization;
 using System.Text;
+using PdfSharp.Drawing;
+using PdfSharp.Fonts;
+using PdfSharp.Internal.OpenType;
 using PdfSharp.Pdf.Advanced;
 using PdfSharp.Pdf.Internal;
 
@@ -59,5 +63,99 @@ namespace PdfSharp.Pdf.Forms
             }
             return literal.Append(')').ToString();
         }
+    }
+
+    /// <summary>
+    /// A font that FreePDF embeds for a value the form's own font cannot write: a TrueType font as a Type 0 font
+    /// with the Identity-H encoding (ISO 32000-1 9.7), from the document's font table, as XGraphics writes Unicode
+    /// text. A text is a hexadecimal string of two-byte glyph indices; the glyphs used and their Unicode values go
+    /// into the font's subset and its ToUnicode map when the document is saved.
+    /// </summary>
+    sealed class EmbeddedFieldFont : FieldFont
+    {
+        const string Name = "/FreePDFFieldFont";
+
+        readonly OpenTypeFontDescriptor _descriptor;
+        readonly PdfFont _font;
+
+        EmbeddedFieldFont(PdfDocument document, XFont font)
+        {
+            FamilyName = font.FontFamily.Name;
+            _descriptor = font.OpenTypeDescriptor;
+            _font = document.FontTable.GetOrCreateFont(font.GlyphTypeface, FontType.Type0Unicode);
+            // A font of the table becomes an object of the document when a resource dictionary first names it.
+            if (_font.Reference == null)
+                document.IrefTable.Add(_font);
+        }
+
+        /// <summary>
+        /// Finds the family the way <see cref="XFont"/> does. Null if no font is found for it, or if the font found
+        /// is a symbol font, whose glyphs do not stand for the characters of a text.
+        /// </summary>
+        public static EmbeddedFieldFont? TryCreate(PdfDocument document, string family, bool bold, bool italic)
+        {
+            var style = XFontStyleEx.Regular;
+            if (bold)
+                style |= XFontStyleEx.Bold;
+            if (italic)
+                style |= XFontStyleEx.Italic;
+            XFont font;
+            try
+            {
+                font = new XFont(family, 10, style);
+            }
+            catch (InvalidOperationException)
+            {
+                // No font resolver knows the family.
+                return null;
+            }
+            if (font.IsSymbolFont)
+                return null;
+            return new EmbeddedFieldFont(document, font);
+        }
+
+        /// <summary>
+        /// The family of the font that was found, which can be a substitute for the family asked for.
+        /// </summary>
+        public string FamilyName { get; }
+
+        public override string ResourceName => Name;
+
+        public override PdfReference Reference => _font.RequiredReference;
+
+        /// <summary>
+        /// The first character of the text that the font has no glyph for, or -1 if it has one for each. Line breaks
+        /// are not drawn and need none.
+        /// </summary>
+        public int FirstCharacterWithoutGlyph(string text)
+        {
+            foreach (var pair in Glyphs(text))
+            {
+                if (pair.GlyphIndex == 0 && pair.CodePoint is not ('\n' or '\r'))
+                    return pair.CodePoint;
+            }
+            return -1;
+        }
+
+        public override double Measure(string text, double size)
+        {
+            long total = 0;
+            foreach (var pair in Glyphs(text))
+                total += _descriptor.GlyphIndexToPdfWidth(pair.GlyphIndex);
+            return total * size / 1000;
+        }
+
+        public override string Operand(string text)
+        {
+            var glyphs = Glyphs(text);
+            _font.AddChars(glyphs);
+            var operand = new StringBuilder(2 + 4 * glyphs.Length).Append('<');
+            foreach (var pair in glyphs)
+                operand.Append(pair.GlyphIndex.ToString("X4", CultureInfo.InvariantCulture));
+            return operand.Append('>').ToString();
+        }
+
+        CodePointGlyphIndexPair[] Glyphs(string text)
+            => _descriptor.GlyphIndicesFromCodePoints(UnicodeHelper.Utf32FromString(text));
     }
 }

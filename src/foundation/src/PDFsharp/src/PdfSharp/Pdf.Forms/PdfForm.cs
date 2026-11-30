@@ -51,6 +51,15 @@ namespace PdfSharp.Pdf.Forms
         }
 
         /// <summary>
+        /// Gets or sets the font family that a field's value is drawn with when the field's own font, the one its
+        /// default appearance names, cannot write the value: text outside the WinAnsi encoding, or a font with
+        /// another encoding. The font is embedded in the document. Null, the default, chooses a family like the
+        /// field's own font: Arial for Helvetica, Times New Roman for Times, Courier New for Courier. The family is
+        /// found as for <see cref="PdfSharp.Drawing.XFont"/>. The setting is not stored in the file.
+        /// </summary>
+        public string? FallbackFontFamily { get; set; }
+
+        /// <summary>
         /// Predefined keys of this dictionary.
         /// </summary>
         internal class Keys : KeysBase

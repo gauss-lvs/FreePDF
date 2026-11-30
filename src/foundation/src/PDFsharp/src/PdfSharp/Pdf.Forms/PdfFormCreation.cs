@@ -286,7 +286,9 @@ namespace PdfSharp.Pdf.Forms
         /// </summary>
         void BuildTextAppearance(PdfFormTextFieldBase field)
         {
-            if (!FieldAppearance.TryUpdate(field, field.CurrentContent() ?? new FieldContent()))
+            if (FieldAppearance.Plan(field, field.CurrentContent() ?? new FieldContent(), out _) is { } drawing)
+                drawing.Apply();
+            else
                 NeedAppearances = true;
         }
 

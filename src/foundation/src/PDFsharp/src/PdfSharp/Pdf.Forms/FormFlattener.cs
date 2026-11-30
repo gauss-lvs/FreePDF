@@ -37,11 +37,12 @@ namespace PdfSharp.Pdf.Forms
         /// </summary>
         static void PrepareAppearances(PdfForm form)
         {
-            var pending = new List<(PdfFormTextFieldBase Field, FieldContent Content)>();
+            var pending = new List<FieldAppearance.Drawing>();
             // The message names the first few fields, shortened: a form's names are the file's to choose and could be very long.
             const int namesShown = 10;
             var failures = new List<string>();
             int failed = 0;
+            string? firstReason = null;
             long planned = 0;
             foreach (var field in form.Fields.GetAllFields())
             {
@@ -53,32 +54,48 @@ namespace PdfSharp.Pdf.Forms
                 // Each widget gets its own appearance with the whole value and default appearance: one long value, or a
                 // list box whose options repeat one long text, and thousands of widgets would build gigabytes. Counted
                 // before any text is joined or drawn.
-                planned += FieldAppearance.SizePerField(textField)
-                           + FieldAppearance.SizePerWidget(textField, content) * Math.Max(1, field.GetWidgets().Count());
+                int widgets = Math.Max(1, field.GetWidgets().Count());
+                planned += FieldAppearance.SizePerField(textField) + FieldAppearance.SizePerWidget(textField, content) * widgets;
+                ThrowIfTooMuch(planned);
+                var drawing = FieldAppearance.Plan(textField, content, out var reason);
+                if (drawing != null)
+                {
+                    // An embedded font writes a character as four hexadecimal digits, not as one byte.
+                    if (drawing.UsesEmbeddedFont)
+                    {
+                        planned += 3 * content.TextLength * widgets;
+                        ThrowIfTooMuch(planned);
+                    }
+                    pending.Add(drawing);
+                }
+                else
+                {
+                    if (failed == 0)
+                        firstReason = reason;
+                    if (failed++ < namesShown)
+                        failures.Add($"'{field.ShortFullName()}'");
+                }
+            }
+            if (failed > 0)
+            {
+                var more = failed > namesShown ? $" and {failed - namesShown} more" : "";
+                var why = firstReason == null ? "" : $" ({firstReason})";
+                throw new InvalidOperationException(
+                    $"The form cannot be flattened, because FreePDF cannot draw the value of {String.Join(", ", failures)}{more}: its default " +
+                    $"appearance needs a font in the form's resources that can encode the text{why}. The document was not changed.");
+            }
+            foreach (var drawing in pending)
+                drawing.Apply();
+
+            static void ThrowIfTooMuch(long planned)
+            {
                 if (planned > MaxAppearanceText)
                 {
                     throw new InvalidOperationException(
                         $"The form cannot be flattened, because its field values would make more than {MaxAppearanceText} characters " +
                         "of appearances. The document was not changed.");
                 }
-                if (FieldAppearance.CanBuild(textField, content))
-                {
-                    pending.Add((textField, content));
-                }
-                else if (failed++ < namesShown)
-                {
-                    failures.Add($"'{field.ShortFullName()}'");
-                }
             }
-            if (failed > 0)
-            {
-                var more = failed > namesShown ? $" and {failed - namesShown} more" : "";
-                throw new InvalidOperationException(
-                    $"The form cannot be flattened, because FreePDF cannot draw the value of {String.Join(", ", failures)}{more}: its default " +
-                    "appearance needs a font in the form's resources that can encode the text. The document was not changed.");
-            }
-            foreach (var (field, content) in pending)
-                FieldAppearance.TryUpdate(field, content);
         }
 
         static void FlattenPage(PdfPage page)
