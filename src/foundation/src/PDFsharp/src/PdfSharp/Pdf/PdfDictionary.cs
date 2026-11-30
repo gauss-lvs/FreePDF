@@ -1749,6 +1749,14 @@ namespace PdfSharp.Pdf
                 => container.GetType() != typeof(PdfDictionary) && container.GetType() != typeof(PdfArray)
                    && !type.IsInstanceOfType(container) && !container.GetType().IsAssignableFrom(type);
 
+            /// <summary>
+            /// True if the value can never become the container type: the type is a dictionary and the value is none,
+            /// or the type is an array and the value is none (a damaged file).
+            /// </summary>
+            static bool IsOfAnotherKind(PdfItem value, Type type)
+                => typeof(PdfDictionary).IsAssignableFrom(type) && value is not PdfDictionary
+                   || typeof(PdfArray).IsAssignableFrom(type) && value is not PdfArray;
+
             /// <summary>  // TODO more docs
             /// Gets the value for the specified key.
             /// If the value does not exist, it is optionally created.
@@ -1789,9 +1797,11 @@ namespace PdfSharp.Pdf
                 // catalog named as /Outlines, or a cross-reference stream as /Info) cannot be both. Converting it
                 // would destroy the object in its first role, so treat the entry as absent. Upgrading to a more
                 // derived type stays possible.
+                // The same holds for a value that can never be the requested container: an array where a dictionary
+                // belongs or the reverse, or a number, name or string.
                 if (valueType != null && typeof(PdfContainer).IsAssignableFrom(valueType)
-                    && (value is PdfReference reference ? reference.Value : value) is PdfContainer typed
-                    && HasUnrelatedType(typed, valueType))
+                    && (value is PdfReference reference ? reference.Value : value) is { } actual
+                    && (actual is PdfContainer typed && HasUnrelatedType(typed, valueType) || IsOfAnotherKind(actual, valueType)))
                 {
                     value = null;
                 }
@@ -2018,6 +2028,11 @@ namespace PdfSharp.Pdf
                                         // Already has an unrelated type (damaged file): an untyped read returns it as
                                         // it is; a typed read treated the entry as absent above.
                                     }
+                                    else if (IsOfAnotherKind(value, type))
+                                    {
+                                        // The key's metadata asks for a dictionary or an array and the file has a
+                                        // value of another kind (damaged file): it cannot be converted. Left as it is.
+                                    }
                                     else if (value is PdfContainer cont)
                                     {
                                         // Case: Transform array or dictionary.
@@ -2105,6 +2120,11 @@ namespace PdfSharp.Pdf
                                     {
                                         // Already has an unrelated type (damaged file): an untyped read returns it as
                                         // it is; a typed read treated the entry as absent above.
+                                    }
+                                    else if (IsOfAnotherKind(value, type))
+                                    {
+                                        // The key's metadata asks for a dictionary or an array and the file has a
+                                        // value of another kind (damaged file): it cannot be converted. Left as it is.
                                     }
                                     else if (value is PdfContainer cont)
                                     {
