@@ -136,11 +136,12 @@ namespace PdfSharp.Pdf.Forms
             if (ownFont == null)
                 return true;
             // (GetName gives "/" for a missing entry.)
-            var name = ownFont.Elements.GetName("/BaseFont").TrimStart('/');
-            // A longer name is no font's name. It is not searched and not given to the font resolvers: a file could
-            // make every field look for a name of megabytes.
-            if (name.Length > MaxNameLength)
+            var baseFont = ownFont.Elements.GetName("/BaseFont");
+            // A longer name is no font's name. It is not copied, not searched and not given to the font resolvers: a
+            // file could make every field work on a name of megabytes.
+            if (baseFont.Length > MaxNameLength + 1)
                 return true;
+            var name = baseFont.TrimStart('/');
             if (name.Length > 7 && name[6] == '+')
                 name = name.Substring(7);
             if (name is "Symbol" or "ZapfDingbats")
@@ -227,9 +228,14 @@ namespace PdfSharp.Pdf.Forms
             0x2190, 0x23FF,     // Arrows, Mathematical Operators, Miscellaneous Technical
             0x2460, 0x27BF,     // Enclosed Alphanumerics, Box Drawing, Block Elements, Geometric Shapes, symbols, Dingbats
             0x3000, 0x3029,     // CJK Symbols and Punctuation, without its combining tone marks (U+302A to U+302F)
-            0x3030, 0x303F,     // CJK Symbols and Punctuation
+            0x3030, 0x3030,     // wavy dash
+            0x3036, 0x303F,     // CJK Symbols and Punctuation, without the vertical kana repeat marks (U+3031 to U+3035)
             0x3041, 0x3096,     // Hiragana, without the combining sound marks (U+3099, U+309A)
             0x309B, 0x30FF,     // Hiragana sound marks that take space, Katakana
+            0x3105, 0x312F,     // Bopomofo
+            0x3131, 0x318E,     // Hangul Compatibility Jamo: Korean letters by themselves
+            0x31F0, 0x31FF,     // Katakana Phonetic Extensions
+            0x3200, 0x33FF,     // Enclosed CJK Letters and Months, CJK Compatibility (units, company forms)
             0x3400, 0x4DBF,     // CJK Unified Ideographs Extension A
             0x4E00, 0x9FFF,     // CJK Unified Ideographs
             0xAC00, 0xD7A3,     // Hangul Syllables
@@ -238,7 +244,10 @@ namespace PdfSharp.Pdf.Forms
             0xFF61, 0xFF9F,     // halfwidth forms of CJK punctuation and Katakana
             0xFFE0, 0xFFE6,     // fullwidth currency and other symbols
             0x1D400, 0x1D7FF,   // Mathematical Alphanumeric Symbols
-            0x20000, 0x323AF,   // CJK Unified Ideographs Extensions B to H, CJK Compatibility Ideographs Supplement
+            0x20000, 0x2A6DF,   // CJK Unified Ideographs Extension B
+            0x2A700, 0x2EE5F,   // CJK Unified Ideographs Extensions C, D, E, F and I
+            0x2F800, 0x2FA1F,   // CJK Compatibility Ideographs Supplement
+            0x30000, 0x323AF,   // CJK Unified Ideographs Extensions G and H
         ];
 
         static void Build(PdfDictionary widget, FieldFont font, double fontSize, string color, int alignment,
@@ -276,11 +285,15 @@ namespace PdfSharp.Pdf.Forms
             appearance.Elements.SetName("/Type", "/XObject");
             appearance.Elements.SetName("/Subtype", "/Form");
             appearance.Elements["/BBox"] = new PdfRectangle(0, 0, width, height);
-            var fonts = new PdfDictionary(field.Owner);
-            fonts.Elements[font.ResourceName] = font.Reference;
-            var resources = new PdfDictionary(field.Owner);
-            resources.Elements["/Font"] = fonts;
-            appearance.Elements["/Resources"] = resources;
+            // The font, unless no text was written with it (a list box too low to show an option).
+            if (font.Reference is { } fontReference)
+            {
+                var fonts = new PdfDictionary(field.Owner);
+                fonts.Elements[font.ResourceName] = fontReference;
+                var resources = new PdfDictionary(field.Owner);
+                resources.Elements["/Font"] = fonts;
+                appearance.Elements["/Resources"] = resources;
+            }
             appearance.CreateStream(PdfEncoders.RawEncoding.GetBytes(stream.ToString()));
             field.Owner.Internals.AddObject(appearance);
 

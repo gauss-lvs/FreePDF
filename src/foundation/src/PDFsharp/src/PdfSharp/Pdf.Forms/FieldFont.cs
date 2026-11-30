@@ -22,9 +22,10 @@ namespace PdfSharp.Pdf.Forms
         public abstract string ResourceName { get; }
 
         /// <summary>
-        /// The font object.
+        /// The font object, for the appearance's resources. Null if no text was written with the font: the appearance
+        /// then names no font.
         /// </summary>
-        public abstract PdfReference Reference { get; }
+        public abstract PdfReference? Reference { get; }
 
         /// <summary>
         /// The width of the text at the font size, in points.
@@ -47,7 +48,7 @@ namespace PdfSharp.Pdf.Forms
 
         public override string ResourceName => resourceName;
 
-        public override PdfReference Reference => reference;
+        public override PdfReference? Reference => reference;
 
         public override double Measure(string text, double size) => _widths.Measure(text, size);
 
@@ -136,26 +137,8 @@ namespace PdfSharp.Pdf.Forms
 
         public override string ResourceName => Name;
 
-        public override PdfReference Reference => Font.RequiredReference;
-
-        /// <summary>
-        /// The font object of the document's font table. It becomes part of the document when the first appearance is
-        /// built with it: a value that is only looked at, and then left to the viewer, adds nothing to the document.
-        /// </summary>
-        PdfFont Font
-        {
-            get
-            {
-                if (_font == null)
-                {
-                    _font = _document.FontTable.GetOrCreateFont(_typeface, FontType.Type0Unicode);
-                    // A font of the table becomes an object of the document when a resource dictionary first names it.
-                    if (_font.Reference == null)
-                        _document.IrefTable.Add(_font);
-                }
-                return _font;
-            }
-        }
+        // Null until a text was written: a font that gave no glyph is no part of the document (see Operand).
+        public override PdfReference? Reference => _font?.RequiredReference;
 
         /// <summary>
         /// The first character of the text that the font has no glyph for, or -1 if it has one for each. Line breaks
@@ -179,10 +162,25 @@ namespace PdfSharp.Pdf.Forms
             return total * size / 1000;
         }
 
+        /// <summary>
+        /// The text as glyph indices. With its first glyph the font of the document's font table becomes part of the
+        /// document: a value that is only looked at and then left to the viewer adds nothing, and neither does an
+        /// appearance that shows no text, whose font would be saved without a glyph and with an empty ToUnicode map.
+        /// </summary>
         public override string Operand(string text)
         {
             var glyphs = Glyphs(text);
-            Font.AddChars(glyphs);
+            if (glyphs.Length > 0)
+            {
+                if (_font == null)
+                {
+                    _font = _document.FontTable.GetOrCreateFont(_typeface, FontType.Type0Unicode);
+                    // A font of the table becomes an object of the document when a resource dictionary first names it.
+                    if (_font.Reference == null)
+                        _document.IrefTable.Add(_font);
+                }
+                _font.AddChars(glyphs);
+            }
             var operand = new StringBuilder(2 + 4 * glyphs.Length).Append('<');
             foreach (var pair in glyphs)
                 operand.Append(pair.GlyphIndex.ToString("X4", CultureInfo.InvariantCulture));
