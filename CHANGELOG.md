@@ -4,10 +4,18 @@
 
 - A file opens when a widget's `/AP`, or the `/N`, `/R` or `/D` entry in it, is an array, a number or a
   string: `PdfReader.Open` threw an ArgumentException or an InvalidOperationException. The same holds for
-  other entries of another kind than their key asks for, such as `/AcroForm` or `/Outlines` in the catalog:
-  a typed read treats such an entry as absent and leaves it in the file.
+  other entries of another kind than their key asks for, such as `/AcroForm` or `/Outlines` in the catalog.
+  A read that asks for a dictionary or an array (`GetDictionary`, `GetArray` and their typed forms) treats
+  such an entry as absent; a member that creates a missing entry, such as `PdfDocument.Outlines`, replaces
+  it, as it already replaced an entry that names an object with another role. `GetValue` on a key whose
+  metadata asks for a dictionary or an array reports an array or a dictionary of the other kind with an
+  InvalidOperationException, as it does for a number or a string (it was an ArgumentException); a damaged
+  `/CF` array in the encryption dictionary is therefore a `PdfReaderException` now.
 - An annotation that is not a widget but that the form lists among its fields (or among a field's kids)
   stays in its page's `/Annots`. The reader took it off the page, so a save wrote the page without it.
+- The accessibility scan finds the structure object reference (`/OBJR`) of a form field's own widget. It
+  reported "Link or widget has no structure OBJR association" (`FPDF-A11Y-ANNOT`) for every widget that is
+  one object with its field, because the page and the structure tree gave it two views of that object.
 - `PdfDocument.Flatten` takes time in proportion to the number of widgets. A page with 32,000 fields took
   31 s, because the search for a free XObject name began again for every widget.
 - Reading the selection of a choice field (`SelectedIndex`, `SelectedValue`, and flattening) takes time in

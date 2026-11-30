@@ -835,5 +835,11 @@ public class HostileSizeTests
         document.Flatten();
 
         Assert.True(started.Elapsed < TimeSpan.FromSeconds(5), $"took {started.Elapsed}");
+        // Every option that the widget has room for is drawn, and each of them is highlighted as selected.
+        var drawn = TestPdf.Latin1.GetString(document.Pages[0].Elements.GetDictionary("/Resources")!.Elements.GetDictionary("/XObject")!
+            .Elements.GetDictionary("/FreePDFField0")!.Stream!.UnfilteredValue);
+        int options = System.Text.RegularExpressions.Regex.Matches(drawn, @"\(o\d+\) Tj").Count;
+        Assert.True(options > 3, $"{options} options drawn");
+        Assert.Equal(options, System.Text.RegularExpressions.Regex.Matches(drawn, "0.6 0.75 0.86 rg").Count);
     }
 }
