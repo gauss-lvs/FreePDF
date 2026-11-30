@@ -111,9 +111,9 @@ public class LzwDecodeTests
                 if (!data.SequenceEqual(decoded))
                     System.Threading.Interlocked.Increment(ref wrong);
             }
-        })).ToList();
+        }) { IsBackground = true }).ToList();
         threads.ForEach(thread => thread.Start());
-        threads.ForEach(thread => thread.Join());
+        Assert.All(threads, thread => Assert.True(thread.Join(TimeSpan.FromMinutes(2)), "A thread did not end."));
 
         Assert.True(wrong == 0, $"{wrong} of {inputs.Length * 50} streams decoded to something else");
     }

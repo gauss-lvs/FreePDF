@@ -201,8 +201,13 @@ public class EncryptedMetadataDetectionTests
         Assert.True(file.Length < 64 * 1024);
 
         var exception = Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file), "owner", mode));
-        Assert.Contains("bytes", exception.Message);
+        AssertLimit(exception);
+        Assert.Contains("inflates to more than 67108864 bytes", exception.Message);
     }
+
+    // The refusal is one for a limit, and not for a password or for damage.
+    static void AssertLimit(PdfReaderException exception)
+        => Assert.True(exception.Data.Contains("FreePDF.LimitExceeded"), exception.ToString());
 
     [Fact]
     public void Metadata_streams_that_inflate_past_the_limit_together_are_refused_on_open()
@@ -210,7 +215,13 @@ public class EncryptedMetadataDetectionTests
         var file = WithAddedMetadata("AES-128", 40, Blank(8, 2), "[/FlateDecode /FlateDecode]");
         Assert.True(file.Length < 64 * 1024);
 
-        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file), "owner", PdfDocumentOpenMode.Import));
+        var exception = Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file), "owner", PdfDocumentOpenMode.Import));
+        AssertLimit(exception);
+        // Each stream alone is within its limit.
+        Assert.DoesNotContain("inflates to more than", exception.Message);
+        using var one = PdfReader.Open(new MemoryStream(WithAddedMetadata("AES-128", 1, Blank(8, 2), "[/FlateDecode /FlateDecode]")),
+            "owner", PdfDocumentOpenMode.Import);
+        Assert.Equal(1, one.PageCount);
     }
 
 #if NET8_0_OR_GREATER
@@ -222,8 +233,9 @@ public class EncryptedMetadataDetectionTests
         var file = WithAddedMetadata("AES-128", 8, Filtering.FlateDecode.Encode(inner, PdfFlateEncodeMode.Default), "[/FlateDecode /FlateDecode]");
 
         long before = GC.GetAllocatedBytesForCurrentThread();
-        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file), "owner", PdfDocumentOpenMode.Import));
+        var exception = Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file), "owner", PdfDocumentOpenMode.Import));
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        AssertLimit(exception);
         Assert.True(allocated < 256L * 1024 * 1024, $"{allocated / (1024 * 1024)} MiB allocated");
     }
 #endif
