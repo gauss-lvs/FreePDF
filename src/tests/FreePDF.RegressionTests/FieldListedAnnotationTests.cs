@@ -11,16 +11,28 @@ public class FieldListedAnnotationTests
 {
     const string Id = "/ID [<00112233445566778899AABBCCDDEEFF> <00112233445566778899AABBCCDDEEFF>]";
 
+    static readonly string[] StampAmongFields =
+    [
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R 5 0 R] >>",
+        "<< /FT /Tx /T (name) /Type /Annot /Subtype /Widget /Rect [10 10 100 30] /P 3 0 R >>",
+        "<< /Type /Annot /Subtype /Stamp /Name /Approved /Rect [10 50 100 90] /P 3 0 R /Contents (stamp) >>",
+    ];
+
     public static TheoryData<string, string[]> Files => new()
     {
+        { "a stamp among the form's fields", StampAmongFields },
         {
-            "a stamp among the form's fields", new[]
+            // Opening flattens the page tree, so a save drops the inner node and gives the objects new numbers.
+            "a stamp among the form's fields, on a page of a nested page tree", new[]
             {
-                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] >> >>",
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] >> >>",
                 "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R 5 0 R] >>",
-                "<< /FT /Tx /T (name) /Type /Annot /Subtype /Widget /Rect [10 10 100 30] /P 3 0 R >>",
-                "<< /Type /Annot /Subtype /Stamp /Name /Approved /Rect [10 50 100 90] /P 3 0 R /Contents (stamp) >>",
+                "<< /Type /Pages /Parent 2 0 R /Kids [4 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 200 200] /Annots [5 0 R 6 0 R] >>",
+                "<< /FT /Tx /T (name) /Type /Annot /Subtype /Widget /Rect [10 10 100 30] /P 4 0 R >>",
+                "<< /Type /Annot /Subtype /Stamp /Name /Approved /Rect [10 50 100 90] /P 4 0 R /Contents (stamp) >>",
             }
         },
         {
@@ -70,6 +82,21 @@ public class FieldListedAnnotationTests
         Assert.Equal(["/Widget", "/Stamp"], Subtypes(reopened));
     }
 
+    // Flattening removes the widget and the form, so the save gives the stamp another object number. The page's entry
+    // must follow it.
+    [Fact]
+    public void The_page_still_names_the_annotation_after_its_object_number_changed()
+    {
+        using var document = PdfReader.Open(new MemoryStream(TestPdf.Create(StampAmongFields)), PdfDocumentOpenMode.Modify);
+        document.Flatten();
+
+        var saved = new MemoryStream();
+        document.Save(saved, false);
+        using var reopened = PdfReader.Open(saved, PdfDocumentOpenMode.Import);
+
+        Assert.Equal(["/Stamp"], Subtypes(reopened));
+    }
+
     [Theory]
     [MemberData(nameof(Files))]
     public void The_annotations_of_such_a_page_can_be_read(string description, string[] objects)
@@ -92,6 +119,7 @@ public class FieldListedAnnotationTests
         _ = description;
         var original = TestPdf.Create(objects, _ => Id);
         using var document = PdfReader.Open(new MemoryStream(original), PdfDocumentOpenMode.Append);
+        Assert.Equal(["/Widget", "/Stamp"], Subtypes(document));
         var annotations = document.Pages[0].Annotations;
         for (int index = 0; index < annotations.Count; index++)
             _ = annotations[index].Rectangle;

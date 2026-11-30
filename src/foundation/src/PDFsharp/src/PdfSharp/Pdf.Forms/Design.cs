@@ -433,6 +433,18 @@ namespace PdfSharp.Pdf.Forms
         }
         PdfFieldListedAnnotation? _listedAnnotation;
 
+        /// <summary>
+        /// Gives the field's new object number to its annotation views, whose references are not in the
+        /// cross-reference table: a page writes the view's reference into its /Annots.
+        /// </summary>
+        internal void RenumberAnnotationViews(PdfObjectID objectID)
+        {
+            if (_widget != null)
+                _widget.Reference!.ObjectID = objectID;
+            if (_listedAnnotation != null)
+                _listedAnnotation.Reference!.ObjectID = objectID;
+        }
+
         internal override void PrepareForSave()
         {
             //base.PrepareForSave();
