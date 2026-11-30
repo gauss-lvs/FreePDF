@@ -214,13 +214,9 @@ namespace PdfSharp.Pdf.Forms
                     }
                     else if (annot is PdfFormField field)
                     {
-                        if (field.TryGetAsWidgetAnnotation(out var proxyWidget))
-                            annots.Elements[idx] = proxyWidget;
-                        else
-                        {
-                            PdfSharpLogHost.Logger.LogWarning("A PdfFormField was found in the /Annots array instead of a PdfWidgetAnnotation. The field is not valid here and will be removed to avoid exceptions.");
-                            annots.Elements.RemoveAt(idx--);
-                        }
+                        // A field that is no widget (a stamp that the form lists as a field, in a damaged file) stays
+                        // on its page: a viewer draws it, so a save must not drop it.
+                        annots.Elements[idx] = field.GetAsAnnotation();
                     }
                 }
             }
