@@ -360,8 +360,8 @@ namespace PdfSharp.Pdf.Filters
             return result ?? NRT.ThrowOnNull<byte[]>();
         }
 
-        // Flate and LZW stop at the limit; the other filters give at most four bytes for each one read (ASCII85's 'z'),
-        // so they run only when that cannot pass it. Every stage's output counts, also what a predictor then drops.
+        // Flate and LZW stop at the limit; the other filters run only when what they can give at most does not pass it.
+        // Every stage's output counts, also what a predictor then drops.
         static byte[] DecodeBounded(Filter filter, byte[] data, PdfDictionary? parms, DecodeLimit limit)
         {
             byte[] decoded;
@@ -371,13 +371,30 @@ namespace PdfSharp.Pdf.Filters
                 decoded = lzw.Decode(data, null, limit);
             else
             {
-                if (4L * data.Length > limit.Available)
+                if (MostDecoded(filter, data) > limit.Available)
                     throw IO.Parser.LimitExceeded($"Filtered data may decode to more than {limit.Available} bytes.");
                 decoded = filter.Decode(data, new FilterParms(parms));
                 limit.Charge(decoded.Length);
                 return decoded;
             }
             return parms != null ? StreamDecoder.Decode(decoded, parms) : decoded;
+        }
+
+        // The most bytes a filter other than Flate and LZW can give for the data.
+        static long MostDecoded(Filter filter, byte[] data)
+        {
+            // Two digits for a byte, and a last digit alone for one.
+            if (filter is AsciiHexDecode)
+                return data.Length / 2L + 1;
+
+            // Five characters for four bytes, a last group for up to four, and a 'z' for four alone.
+            if (filter is Ascii85Decode)
+            {
+                long zeros = data.Count(value => value == (byte)'z');
+                return 4 * zeros + (data.Length - zeros) / 5 * 4 + 4;
+            }
+
+            return 4L * data.Length;
         }
 
         static bool IsCryptFilterParms(PdfDictionary parameters)

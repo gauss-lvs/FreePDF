@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Filters;
 using PdfSharp.Pdf.IO;
+using PdfSharp.Pdf.Security;
 using Xunit;
 
 namespace FreePDF.RegressionTests;
@@ -226,6 +227,43 @@ public class EncryptedMetadataDetectionTests
         Assert.True(allocated < 256L * 1024 * 1024, $"{allocated / (1024 * 1024)} MiB allocated");
     }
 #endif
+
+    // ASCIIHex gives one byte for two, and ASCII85 four for five: such data is refused for what it decodes to, not for
+    // four times its length.
+    [Theory]
+    [InlineData("/ASCIIHexDecode")]
+    [InlineData("/ASCII85Decode")]
+    public void Unencrypted_metadata_in_ASCII_is_not_refused_for_its_length(string filter)
+    {
+        var content = TestPdf.Latin1.GetBytes(Xmp + new string('-', 18 * 1024 * 1024));
+        Filter encoder = filter == "/ASCIIHexDecode" ? Filtering.AsciiHexDecode : Filtering.Ascii85Decode;
+        var file = WithAddedMetadata("AES-128", 1, encoder.Encode(content), filter);
+
+        using var document = PdfReader.Open(new MemoryStream(file), "owner", PdfDocumentOpenMode.Import);
+        var stream = Assert.Single(document.Internals.GetAllObjects().OfType<PdfDictionary>(), d => d.Elements.GetName("/Filter") == filter);
+        Assert.True(content.SequenceEqual(stream.Stream!.UnfilteredValue));
+    }
+
+    // A dictionary that belongs to no document is judged by its content too.
+    [Fact]
+    public void Unencrypted_metadata_without_a_document_gets_the_identity_filter()
+    {
+        // Append mode keeps the file's encryption settings.
+        using var document = PdfReader.Open(new MemoryStream(WithEncryptedMetadata("AES-128", 1, true)), "owner", PdfDocumentOpenMode.Append);
+        PdfDictionary Metadata(byte[] data)
+        {
+            var dictionary = new PdfDictionary();
+            dictionary.Elements.SetName("/Type", "/Metadata");
+            dictionary.Elements.SetName("/Filter", "/FlateDecode");
+            dictionary.CreateStream(data);
+            return dictionary;
+        }
+        var plain = Filtering.FlateDecode.Encode(TestPdf.Latin1.GetBytes(Xmp), PdfFlateEncodeMode.Default);
+        var other = Enumerable.Range(0, 64).Select(i => (byte)(i * 37 + 11)).ToArray();
+
+        Assert.IsType<IdentityCryptFilter>(document.SecurityHandler.GetCryptFilter(Metadata(plain)));
+        Assert.IsNotType<IdentityCryptFilter>(document.SecurityHandler.GetCryptFilter(Metadata(other)));
+    }
 
     // Many small streams are no reason to refuse a file, and one that a writer left unencrypted is still read as it is.
     [Theory]

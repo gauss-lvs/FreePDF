@@ -926,7 +926,7 @@ namespace PdfSharp.Pdf.IO
         // MaxStructuralStream bytes, and all of a file's together to at most StructuralBudget, so that a few kilobytes of
         // Flate (or several Flate filters in a row) cannot inflate to gigabytes.
         internal const long MaxStructuralStream = 64L * 1024 * 1024;
-        static long StructuralBudget(PdfDocument document) => Math.Max(256L * 1024 * 1024, 64L * Math.Max(0L, document.FileSize));
+        static long StructuralBudget(PdfDocument? document) => Math.Max(256L * 1024 * 1024, 64L * Math.Max(0L, document?.FileSize ?? 0));
 
         /// <summary>
         /// The decoded data of a cross-reference or object stream, within the limits of <see cref="DecodeWhileOpening"/>.
@@ -943,13 +943,13 @@ namespace PdfSharp.Pdf.IO
         /// <summary>
         /// The decoded data of a stream the reader must decode while it opens a file, within
         /// <see cref="MaxStructuralStream"/> and what is left of the file's budget; beyond them <see cref="LimitExceeded"/>
-        /// is thrown. After the file is open each call has the whole budget.
+        /// is thrown. After the file is open, and without a document, each call has the whole budget.
         /// </summary>
-        internal static byte[] DecodeWhileOpening(PdfDocument document, byte[] raw, PdfItem filter, PdfItem? decodeParms)
+        internal static byte[] DecodeWhileOpening(PdfDocument? document, byte[] raw, PdfItem filter, PdfItem? decodeParms)
         {
-            bool opening = document.IrefTable.IsUnderConstruction;
+            bool opening = document is { IrefTable.IsUnderConstruction: true };
             long budget = StructuralBudget(document);
-            long left = budget - (opening ? document.DecodedWhileOpening : 0);
+            long left = budget - (opening ? document!.DecodedWhileOpening : 0);
             if (left <= 0)
                 throw LimitExceeded($"The streams that are decoded while the file is opened decode to more than {budget} bytes.");
             // Every filter stage counts, also bytes a predictor then drops: otherwise a stream could inflate a lot and
@@ -962,7 +962,7 @@ namespace PdfSharp.Pdf.IO
             finally
             {
                 if (opening)
-                    document.DecodedWhileOpening += limit.Spent;
+                    document!.DecodedWhileOpening += limit.Spent;
             }
         }
 
