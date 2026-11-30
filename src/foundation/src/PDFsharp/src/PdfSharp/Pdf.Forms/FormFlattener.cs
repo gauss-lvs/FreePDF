@@ -89,6 +89,9 @@ namespace PdfSharp.Pdf.Forms
 
             var kept = new List<PdfItem>();
             var drawing = new StringBuilder();
+            // The number tried next for an XObject name. Kept for the page: starting at 0 for every widget made the
+            // time grow with the square of their number.
+            int nextNumber = 0;
             foreach (var item in annotations.Elements)
             {
                 var entry = item;
@@ -103,7 +106,7 @@ namespace PdfSharp.Pdf.Forms
                     continue;
                 if (!annotation.Elements.TryGetRectangle("/Rect", out var rect) || !TryPlacement(appearance, rect, out var placement))
                     continue;
-                var name = AddXObject(page, appearance);
+                var name = AddXObject(page, appearance, ref nextNumber);
                 drawing.Append("q ").Append(placement).Append(" cm ").Append(name).Append(" Do Q\n");
             }
 
@@ -194,9 +197,10 @@ namespace PdfSharp.Pdf.Forms
         }
 
         /// <summary>
-        /// Adds the appearance stream to the page's XObject resources under a new name and returns that name.
+        /// Adds the appearance stream to the page's XObject resources under a new name and returns that name. The
+        /// name is the first free one from <paramref name="nextNumber"/> on, which then moves past it.
         /// </summary>
-        static string AddXObject(PdfPage page, PdfDictionary appearance)
+        static string AddXObject(PdfPage page, PdfDictionary appearance, ref int nextNumber)
         {
             // (GetName gives "/", not "", for a missing entry.)
             if (!appearance.Elements.ContainsKey("/Subtype"))
@@ -210,10 +214,9 @@ namespace PdfSharp.Pdf.Forms
                 xObjects = new PdfDictionary(page.Owner);
                 resources.Elements["/XObject"] = xObjects;
             }
-            int number = 0;
             string name;
             do
-                name = "/FreePDFField" + (number++).ToString(CultureInfo.InvariantCulture);
+                name = "/FreePDFField" + (nextNumber++).ToString(CultureInfo.InvariantCulture);
             while (xObjects.Elements.ContainsKey(name));
             xObjects.Elements[name] = appearance.RequiredReference;
             return name;

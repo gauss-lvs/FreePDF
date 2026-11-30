@@ -247,4 +247,30 @@ public class FormFlatteningTests
         var xObjects = document.Pages[0].Elements.GetDictionary("/Resources")!.Elements.GetDictionary("/XObject")!;
         Assert.Equal("/Form", xObjects.Elements.GetDictionary("/FreePDFField0")!.Elements.GetName("/Subtype"));
     }
+
+    // A page that already has XObjects under the names flattening uses keeps them; the drawn fields get the free numbers.
+    [Fact]
+    public void Flattening_keeps_the_XObject_names_the_page_already_has()
+    {
+        var pdf = TestPdf.Create(new[]
+        {
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R 5 0 R] /Resources << /XObject << /FreePDFField0 7 0 R /FreePDFField2 7 0 R >> >> >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /Rect [10 10 110 30] /P 3 0 R /AP << /N 6 0 R >> >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (b) /Rect [10 40 110 60] /P 3 0 R /AP << /N 6 0 R >> >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 100 20] /Length 15 >>\nstream\n0 0 100 20 re f\nendstream",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 0 >>\nstream\n\nendstream",
+        });
+        using var document = PdfReader.Open(new MemoryStream(pdf), PdfDocumentOpenMode.Modify);
+
+        document.Flatten();
+
+        var xObjects = document.Pages[0].Elements.GetDictionary("/Resources")!.Elements.GetDictionary("/XObject")!;
+        int Target(string name) => xObjects.Elements.GetReference(name)!.ObjectNumber;
+        Assert.Equal([7, 6, 7, 6], new[] { "/FreePDFField0", "/FreePDFField1", "/FreePDFField2", "/FreePDFField3" }.Select(Target));
+        var content = PageContent(document);
+        Assert.Contains("/FreePDFField1 Do", content);
+        Assert.Contains("/FreePDFField3 Do", content);
+    }
 }

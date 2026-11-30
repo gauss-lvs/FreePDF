@@ -773,4 +773,31 @@ public class HostileSizeTests
         Assert.Contains($"and {count - 10} more", refused.Message);
         Assert.True(refused.Message.Length < 5_000, $"{refused.Message.Length} characters");
     }
+
+    // 32,000 fields with an appearance on one page, a file of 5 MiB: the search for a free XObject name began at
+    // /FreePDFField0 for every widget, so flattening took 31 s where 1,000 fields took 0.1 s. The time now grows with
+    // the number of widgets.
+    [Fact]
+    public void Flattening_takes_time_in_proportion_to_the_number_of_widgets()
+    {
+        const int count = 32_000;
+        var fields = string.Join(" ", Enumerable.Range(5, count).Select(n => $"{n} 0 R"));
+        var objects = new List<string>
+        {
+            $"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{fields}] >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [{fields}] >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 90 20] /Length 0 >>\nstream\n\nendstream",
+        };
+        for (int index = 0; index < count; index++)
+            objects.Add($"<< /FT /Tx /T (f{index}) /Type /Annot /Subtype /Widget /Rect [10 10 100 30] /P 3 0 R /AP << /N 4 0 R >> >>");
+        using var document = PdfReader.Open(new MemoryStream(TestPdf.Create(objects.ToArray())), PdfDocumentOpenMode.Modify);
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        document.Flatten();
+
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(5), $"took {started.Elapsed}");
+        var xObjects = document.Pages[0].Elements.GetDictionary("/Resources")!.Elements.GetDictionary("/XObject")!;
+        Assert.Equal(count, xObjects.Elements.Count);
+    }
 }
