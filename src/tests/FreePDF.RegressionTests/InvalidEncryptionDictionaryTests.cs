@@ -15,6 +15,10 @@ public class InvalidEncryptionDictionaryTests
     [InlineData("/V 2 /R 3 /Length 128 /CF << /StdCF << /CFM /V2 >> >> /StmF /StdCF /StrF /StdCF")]
     [InlineData("/V 4 /R 4 /Length 128 /CF << /StdCF << /CFM /AESV3 >> >> /StmF /StdCF /StrF /StdCF")]
     [InlineData("/V 5 /R 6 /Length 64")]
+    // Crypt filters that are no dictionary.
+    [InlineData("/V 4 /R 4 /Length 128 /CF 7 /StmF /StdCF /StrF /StdCF")]
+    [InlineData("/V 4 /R 4 /Length 128 /CF (bad) /StmF /StdCF /StrF /StdCF")]
+    [InlineData("/V 4 /R 4 /Length 128 /CF [1 2] /StmF /StdCF /StrF /StdCF")]
     public void An_inconsistent_encryption_dictionary_is_a_reader_error(string entries)
     {
         var bytes = TestPdf.Create(new[] {

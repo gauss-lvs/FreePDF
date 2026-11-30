@@ -1429,7 +1429,7 @@ namespace PdfSharp.Pdf
                 if (valueType != null)
                     EnsureValueType<PdfArray>(valueType);
 
-                return GetValueInternal(key, options, valueType, valueType != null) as PdfArray;
+                return GetValueInternal(key, options, valueType, valueType != null, typeof(PdfArray)) as PdfArray;
             }
 
             public PdfArray GetRequiredArray(string key, VCF options = VCF.None,
@@ -1533,7 +1533,7 @@ namespace PdfSharp.Pdf
                 if (valueType != null)
                     EnsureValueType<PdfDictionary>(valueType);
 
-                return GetValueInternal(key, options, valueType, valueType != null) as PdfDictionary;
+                return GetValueInternal(key, options, valueType, valueType != null, typeof(PdfDictionary)) as PdfDictionary;
             }
 
             public PdfDictionary GetRequiredDictionary(string key, VCF options = VCF.None,
@@ -1766,7 +1766,7 @@ namespace PdfSharp.Pdf
             PdfItem? GetValueInternal(string key, VCF options,
                 [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors |
                                             DynamicallyAccessedMemberTypes.NonPublicConstructors)]
-                Type? valueType, bool throwOnTypeMismatch)
+                Type? valueType, bool throwOnTypeMismatch, Type? kind = null)
             {
 #if DEBUG_
                 // Are we reading a PDF document?
@@ -1797,11 +1797,14 @@ namespace PdfSharp.Pdf
                 // catalog named as /Outlines, or a cross-reference stream as /Info) cannot be both. Converting it
                 // would destroy the object in its first role, so treat the entry as absent. Upgrading to a more
                 // derived type stays possible.
-                // The same holds for a value that can never be the requested container: an array where a dictionary
-                // belongs or the reverse, or a number, name or string.
-                if (valueType != null && typeof(PdfContainer).IsAssignableFrom(valueType)
+                // The same holds for a value that can never be the container the caller asks for, by a type or by
+                // calling GetDictionary or GetArray: an array where a dictionary belongs or the reverse, or a number,
+                // name or string. A read that asks for no kind (GetValue) still reports such a value, see below.
+                var wanted = valueType ?? kind;
+                if (wanted != null && typeof(PdfContainer).IsAssignableFrom(wanted)
                     && (value is PdfReference reference ? reference.Value : value) is { } actual
-                    && (actual is PdfContainer typed && HasUnrelatedType(typed, valueType) || IsOfAnotherKind(actual, valueType)))
+                    && (valueType != null && actual is PdfContainer typed && HasUnrelatedType(typed, valueType)
+                        || IsOfAnotherKind(actual, wanted)))
                 {
                     value = null;
                 }
@@ -2028,14 +2031,11 @@ namespace PdfSharp.Pdf
                                         // Already has an unrelated type (damaged file): an untyped read returns it as
                                         // it is; a typed read treated the entry as absent above.
                                     }
-                                    else if (IsOfAnotherKind(value, type))
+                                    else if (value is PdfContainer cont && !IsOfAnotherKind(cont, type))
                                     {
-                                        // The key's metadata asks for a dictionary or an array and the file has a
-                                        // value of another kind (damaged file): it cannot be converted. Left as it is.
-                                    }
-                                    else if (value is PdfContainer cont)
-                                    {
-                                        // Case: Transform array or dictionary.
+                                        // Case: Transform array or dictionary. (An array where the key's metadata
+                                        // asks for a dictionary, or the reverse, cannot be converted: it is reported
+                                        // below, where it once failed inside the conversion.)
 
                                         // TODO: Test to transform twice.
 
@@ -2121,14 +2121,11 @@ namespace PdfSharp.Pdf
                                         // Already has an unrelated type (damaged file): an untyped read returns it as
                                         // it is; a typed read treated the entry as absent above.
                                     }
-                                    else if (IsOfAnotherKind(value, type))
+                                    else if (value is PdfContainer cont && !IsOfAnotherKind(cont, type))
                                     {
-                                        // The key's metadata asks for a dictionary or an array and the file has a
-                                        // value of another kind (damaged file): it cannot be converted. Left as it is.
-                                    }
-                                    else if (value is PdfContainer cont)
-                                    {
-                                        // Case: Transform direct array or dictionary.
+                                        // Case: Transform direct array or dictionary. (An array where the key's
+                                        // metadata asks for a dictionary, or the reverse, cannot be converted: it is
+                                        // reported below, where it once failed inside the conversion.)
 
                                         Debug.Assert(cont.IsIndirect is false);
                                         Debug.Assert(cont.IsTransformed is false);
