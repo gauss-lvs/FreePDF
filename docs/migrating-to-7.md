@@ -128,13 +128,20 @@ the form already contains, under whatever on-state name it uses. Limits:
   `XFont`, through your `IFontResolver` or among the installed fonts. The form's
   default appearance and default resources are not changed, so a viewer that
   edits the field later uses the form's own font.
-- The value is left to the viewer through NeedAppearances, as every such value
-  was before 7.18, when the font found has no glyph for one of its characters, or
-  when the text is in a script that needs shaping or right-to-left order (Hebrew,
-  Arabic, the Indic scripts), which FreePDF does not do. A PDF/A document refuses
-  such a value, because PDF/A does not allow NeedAppearances. Font collections
-  (`.ttc`) and CFF `.otf` fonts are not used, so Chinese, Japanese and Korean
-  values need a single-font TrueType file with their glyphs.
+- FreePDF writes one glyph for each character, from left to right. With the
+  embedded font it therefore draws Latin, Greek, Cyrillic, Armenian and Georgian
+  text, punctuation and symbols, and Chinese, Japanese and Korean. Any other text
+  is left to the viewer through NeedAppearances, as every value outside WinAnsi
+  was before 7.18: Hebrew and Arabic, the Indic scripts, Thai, Khmer and other
+  scripts that need shaping or positioning, a combining mark that has no composed
+  character, the controls of the bidirectional algorithm, and emoji. So is a value
+  with a character that the font found has no glyph for, and a line break in a
+  field that is not multiline. A PDF/A document refuses such a value, because
+  PDF/A does not allow NeedAppearances.
+- The embedded font must have TrueType outlines. Font collections (`.ttc`) and
+  CFF `.otf` fonts are not used, so Chinese, Japanese and Korean values need a
+  single-font TrueType file with their glyphs. Bold and italic follow the form's
+  font when the family has such a face; they are not simulated.
 - Centred and right-aligned text, line wrapping and automatic font sizes use the
   font's `/Widths`. Since 7.1.1, the twelve Latin standard fonts (and Arial,
   Times New Roman and Courier New) use Adobe's metrics when they list no widths;

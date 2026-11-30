@@ -130,4 +130,86 @@ public sealed class FormFallbackFontFamilyTests : IDisposable
 
         Assert.Empty(_recorder.Asked);
     }
+
+    // A name in a PDF file has 127 bytes at most (ISO 32000-1 Annex C). A longer /BaseFont is no family to look for:
+    // a file could make every field ask the font resolvers for a name of megabytes.
+    [Fact]
+    public void A_base_font_name_longer_than_a_PDF_name_is_not_looked_up()
+    {
+        using var document = Open("/" + new string('N', 200));
+
+        Name(document).Text = Value;
+
+        Assert.Equal(["Arial"], _recorder.Asked);
+        Assert.NotNull(Name(document).Elements.GetDictionary("/AP"));
+    }
+
+    // 200 fields with the same font: the family is looked up once for the form, also when it is not found.
+    [Theory]
+    [InlineData("/Helvetica", 1)]
+    [InlineData("/ABCDEF+DejaVuSans", 2)]
+    public void A_family_is_looked_up_once_for_all_fields_of_a_form(string baseFont, int families)
+    {
+        const int fields = 200;
+        var refs = String.Join(" ", Enumerable.Range(5, fields).Select(n => $"{n} 0 R"));
+        var objects = new List<string>
+        {
+            $"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{refs}] /NeedAppearances true /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 4 0 R >> >> >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [{refs}] >>",
+            $"<< /Type /Font /Subtype /Type1 /BaseFont {baseFont} /Encoding /WinAnsiEncoding >>",
+        };
+        for (int index = 0; index < fields; index++)
+            objects.Add($"<< /FT /Tx /T (f{index}) /V <FEFF01410041> /Type /Annot /Subtype /Widget /Rect [10 10 100 30] /P 3 0 R >>");
+        using var document = PdfReader.Open(new MemoryStream(TestPdf.Create(objects.ToArray())), PdfDocumentOpenMode.Modify);
+        var counting = new CountingResolver(_recorder);
+        GlobalFontSettings.ResetFontManagement();
+        GlobalFontSettings.FontResolver = counting;
+
+        document.Flatten();
+
+        Assert.Equal(families, counting.Calls);
+        Assert.Null(document.Catalog.GetAcroForm());
+    }
+
+    /// <summary>
+    /// Counts every request, also a repeated one.
+    /// </summary>
+    sealed class CountingResolver(IFontResolver inner) : IFontResolver
+    {
+        public int Calls { get; private set; }
+
+        public FontResolverInfo? ResolveTypeface(string familyName, bool bold, bool italic)
+        {
+            Calls++;
+            return inner.ResolveTypeface(familyName, bold, italic);
+        }
+
+        public byte[] GetFont(string faceName) => inner.GetFont(faceName)!;
+    }
+
+    // A font with CFF outlines, which a custom font resolver can supply: FreePDF embeds TrueType outlines only, and
+    // would write the CFF program where a TrueType program belongs.
+    [Fact]
+    public void A_font_with_CFF_outlines_is_not_embedded()
+    {
+        GlobalFontSettings.ResetFontManagement();
+        GlobalFontSettings.FontResolver = new CffResolver();
+        using var document = Open("/Helvetica");
+
+        Name(document).Text = Value;
+
+        Assert.True(document.Catalog.GetAcroForm()!.NeedAppearances);
+        Assert.Null(Name(document).Elements.GetDictionary("/AP"));
+        var refused = Assert.Throws<InvalidOperationException>(() => document.Flatten());
+        Assert.Contains("has no TrueType outlines", refused.Message);
+    }
+
+    sealed class CffResolver : IFontResolver
+    {
+        public FontResolverInfo? ResolveTypeface(string familyName, bool bold, bool italic) => new("cff");
+
+        public byte[] GetFont(string faceName)
+            => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Assets", "SystemFonts", "nested", "outline-cff.otf"));
+    }
 }
