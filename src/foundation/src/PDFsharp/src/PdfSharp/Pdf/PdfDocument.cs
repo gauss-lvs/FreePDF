@@ -740,6 +740,11 @@ namespace PdfSharp.Pdf
         public SizeType FileSize { get; internal set; }
 
         /// <summary>
+        /// The bytes that streams were decoded to while the file was opened (see Parser.DecodeWhileOpening).
+        /// </summary>
+        internal long DecodedWhileOpening { get; set; }
+
+        /// <summary>
         /// Gets the full qualified file name if the document was read form a file, or an empty string otherwise.
         /// </summary>
         public string FullPath { get; internal set; } = "";

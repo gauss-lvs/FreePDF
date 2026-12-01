@@ -1,5 +1,19 @@
 # FreePDF changelog
 
+## 7.18.1
+
+- Opening an encrypted file whose `EncryptMetadata` is false decodes its metadata streams, to see whether they are
+  encrypted. That decoding had no limit. It now counts against the limits for cross-reference and object streams:
+  64 MiB for one stream, and 256 MiB or 64 times the file's size for all that are decoded while the file is opened.
+  A file beyond them is refused with a `PdfReaderException`.
+- The LZW decoder keeps its table when a clear code comes. It made the table anew, with 8,192 entries, for each one,
+  so a small stream of clear codes took memory and time out of proportion to what it decoded to, also while a file
+  was opened.
+- The LZW decoder keeps its state in the call. It kept it on the filter, which all documents of a process share, so
+  streams that were decoded on several threads at the same time failed or mixed.
+- Data in ASCIIHex or ASCII85 that counts against a limit is judged by the most it can decode to, not by four times
+  its length.
+
 ## 7.18.0
 
 - A text or choice field value that the form's own font cannot write, such as Polish, Greek or Cyrillic text

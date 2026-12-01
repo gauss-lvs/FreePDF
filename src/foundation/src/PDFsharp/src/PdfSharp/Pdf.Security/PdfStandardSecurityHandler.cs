@@ -1191,9 +1191,11 @@ namespace PdfSharp.Pdf.Security
 
                 try
                 {
-                    bytes = Filtering.Decode(bytes, filter, dictionary.Elements.GetValue(PdfStream.Keys.DecodeParms));
+                    // A metadata stream is decoded here only to see whether it is encrypted, within the limits that hold
+                    // for every stream decoded while a file is opened.
+                    bytes = Parser.DecodeWhileOpening(dictionary.Document, bytes, filter, dictionary.Elements.GetValue(PdfStream.Keys.DecodeParms));
                 }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
+                catch (Exception ex) when (ex is not OutOfMemoryException && !Parser.IsLimitExceeded(ex))
                 {
                     // Encrypted data does not decode with the stream's filters.
                     return false;

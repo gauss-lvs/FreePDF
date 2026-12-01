@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Filters;
 using PdfSharp.Pdf.IO;
+using PdfSharp.Pdf.Security;
 using Xunit;
 
 namespace FreePDF.RegressionTests;
@@ -148,6 +149,148 @@ public class EncryptedMetadataDetectionTests
         Assert.Contains(utf8, TestPdf.Latin1.GetString(file));
         using var reopened = PdfReader.Open(new MemoryStream(file), "user", PdfDocumentOpenMode.Import);
         Assert.Contains(utf8, TestPdf.Latin1.GetString(reopened.Catalog.Elements.GetDictionary("/Metadata")!.Stream!.UnfilteredValue));
+    }
+
+    // An encrypted file with an update, written by hand, that adds unencrypted metadata streams: the same compressed
+    // data in each.
+    static byte[] WithAddedMetadata(string kind, int count, byte[] data, string filter)
+    {
+        byte[] file;
+        using (var document = new PdfDocument())
+        {
+            document.AddPage();
+            Encrypt(document, kind);
+            file = Save(document);
+        }
+        var text = TestPdf.Latin1.GetString(file);
+        string Last(string pattern) => Regex.Matches(text, pattern, RegexOptions.Singleline).Cast<Match>().Last().Groups[1].Value;
+        int size = int.Parse(Last(@"/Size\s+(\d+)"));
+        var update = new StringBuilder("\n");
+        var entries = new StringBuilder();
+        for (var index = 0; index < count; index++)
+        {
+            entries.Append($"{size + index} 1\n{file.Length + update.Length:D10} 00000 n\r\n");
+            update.Append($"{size + index} 0 obj\n<< /Type /Metadata /Subtype /XML /Filter {filter} /Length {data.Length} >>\nstream\n");
+            update.Append(TestPdf.Latin1.GetString(data)).Append("\nendstream\nendobj\n");
+        }
+        int start = file.Length + update.Length;
+        update.Append($"xref\n{entries}trailer\n<< /Size {size + count} /Root {Last(@"/Root\s+(\d+ \d+ R)")} /Encrypt {Last(@"/Encrypt\s+(\d+ \d+ R)")}");
+        update.Append($" /ID [{Last(@"/ID\s*\[([^\]]*)\]")}] /Prev {Last(@"startxref\s+(\d+)")} >>\nstartxref\n{start}\n%%EOF\n");
+        return file.Concat(TestPdf.Latin1.GetBytes(update.ToString())).ToArray();
+    }
+
+    static byte[] Blank(int mebibytes, int times)
+    {
+        var data = new byte[mebibytes * 1024 * 1024];
+        for (var index = 0; index < data.Length; index++)
+            data[index] = (byte)' ';
+        for (var index = 0; index < times; index++)
+            data = Filtering.FlateDecode.Encode(data, PdfFlateEncodeMode.Default);
+        return data;
+    }
+
+    // Opening decodes the metadata streams of such a file to see whether they are encrypted. That decoding counts
+    // against the limit for the other streams the reader decodes while it opens a file: 64 MiB for one, 256 MiB for all.
+    [Theory]
+    [InlineData("V4-RC4", PdfDocumentOpenMode.Import)]
+    [InlineData("AES-128", PdfDocumentOpenMode.Modify)]
+    [InlineData("AES-256", PdfDocumentOpenMode.Append)]
+    public void A_metadata_stream_that_inflates_past_the_limit_is_refused_on_open(string kind, PdfDocumentOpenMode mode)
+    {
+        var file = WithAddedMetadata(kind, 1, Blank(65, 2), "[/FlateDecode /FlateDecode]");
+        Assert.True(file.Length < 64 * 1024);
+
+        var exception = Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file), "owner", mode));
+        AssertLimit(exception);
+        Assert.Contains("inflates to more than 67108864 bytes", exception.Message);
+    }
+
+    // The refusal is one for a limit, and not for a password or for damage.
+    static void AssertLimit(PdfReaderException exception)
+        => Assert.True(exception.Data.Contains("FreePDF.LimitExceeded"), exception.ToString());
+
+    [Fact]
+    public void Metadata_streams_that_inflate_past_the_limit_together_are_refused_on_open()
+    {
+        var file = WithAddedMetadata("AES-128", 40, Blank(8, 2), "[/FlateDecode /FlateDecode]");
+        Assert.True(file.Length < 64 * 1024);
+
+        var exception = Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file), "owner", PdfDocumentOpenMode.Import));
+        AssertLimit(exception);
+        // Each stream alone is within its limit.
+        Assert.DoesNotContain("inflates to more than", exception.Message);
+        using var one = PdfReader.Open(new MemoryStream(WithAddedMetadata("AES-128", 1, Blank(8, 2), "[/FlateDecode /FlateDecode]")),
+            "owner", PdfDocumentOpenMode.Import);
+        Assert.Equal(1, one.PageCount);
+    }
+
+#if NET8_0_OR_GREATER
+    [Fact]
+    public void Refusing_a_metadata_stream_allocates_little()
+    {
+        // 1 GiB in a few kilobytes; only what the limit allows is inflated. Buffers grow by doubling.
+        var inner = Blank(128, 1);
+        var file = WithAddedMetadata("AES-128", 8, Filtering.FlateDecode.Encode(inner, PdfFlateEncodeMode.Default), "[/FlateDecode /FlateDecode]");
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var exception = Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file), "owner", PdfDocumentOpenMode.Import));
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        AssertLimit(exception);
+        Assert.True(allocated < 256L * 1024 * 1024, $"{allocated / (1024 * 1024)} MiB allocated");
+    }
+#endif
+
+    // ASCIIHex gives one byte for two, and ASCII85 four for five: such data is refused for what it decodes to, not for
+    // four times its length.
+    [Theory]
+    [InlineData("/ASCIIHexDecode")]
+    [InlineData("/ASCII85Decode")]
+    public void Unencrypted_metadata_in_ASCII_is_not_refused_for_its_length(string filter)
+    {
+        var content = TestPdf.Latin1.GetBytes(Xmp + new string('-', 18 * 1024 * 1024));
+        Filter encoder = filter == "/ASCIIHexDecode" ? Filtering.AsciiHexDecode : Filtering.Ascii85Decode;
+        var file = WithAddedMetadata("AES-128", 1, encoder.Encode(content), filter);
+
+        using var document = PdfReader.Open(new MemoryStream(file), "owner", PdfDocumentOpenMode.Import);
+        var stream = Assert.Single(document.Internals.GetAllObjects().OfType<PdfDictionary>(), d => d.Elements.GetName("/Filter") == filter);
+        Assert.True(content.SequenceEqual(stream.Stream!.UnfilteredValue));
+    }
+
+    // A dictionary that belongs to no document is judged by its content too.
+    [Fact]
+    public void Unencrypted_metadata_without_a_document_gets_the_identity_filter()
+    {
+        // Append mode keeps the file's encryption settings.
+        using var document = PdfReader.Open(new MemoryStream(WithEncryptedMetadata("AES-128", 1, true)), "owner", PdfDocumentOpenMode.Append);
+        PdfDictionary Metadata(byte[] data)
+        {
+            var dictionary = new PdfDictionary();
+            dictionary.Elements.SetName("/Type", "/Metadata");
+            dictionary.Elements.SetName("/Filter", "/FlateDecode");
+            dictionary.CreateStream(data);
+            return dictionary;
+        }
+        var plain = Filtering.FlateDecode.Encode(TestPdf.Latin1.GetBytes(Xmp), PdfFlateEncodeMode.Default);
+        var other = Enumerable.Range(0, 64).Select(i => (byte)(i * 37 + 11)).ToArray();
+
+        Assert.IsType<IdentityCryptFilter>(document.SecurityHandler.GetCryptFilter(Metadata(plain)));
+        Assert.IsNotType<IdentityCryptFilter>(document.SecurityHandler.GetCryptFilter(Metadata(other)));
+    }
+
+    // Many small streams are no reason to refuse a file, and one that a writer left unencrypted is still read as it is.
+    [Theory]
+    [InlineData("V4-RC4")]
+    [InlineData("AES-256")]
+    public void Many_unencrypted_metadata_streams_are_read_as_they_are(string kind)
+    {
+        var content = TestPdf.Latin1.GetBytes(Xmp + new string(' ', 100_000));
+        var file = WithAddedMetadata(kind, 500, Filtering.FlateDecode.Encode(content, PdfFlateEncodeMode.Default), "/FlateDecode");
+
+        using var document = PdfReader.Open(new MemoryStream(file), "user", PdfDocumentOpenMode.Import);
+        var streams = document.Internals.GetAllObjects().OfType<PdfDictionary>()
+            .Where(d => d.Elements.GetName("/Type") == "/Metadata" && d.Elements.GetName("/Filter") == "/FlateDecode").ToList();
+        Assert.Equal(500, streams.Count);
+        Assert.All(streams, stream => Assert.Equal(content.Length, stream.Stream!.UnfilteredValue.Length));
     }
 
     // Append mode: the document's metadata that an update writes keeps the Identity crypt filter and stays

@@ -921,37 +921,48 @@ namespace PdfSharp.Pdf.IO
                 throw LimitExceeded("The file's objects overlap: together they span more than twice the file.");
         }
 
-        // Cross-reference and object streams are decoded while a file is opened, before anything else can be checked: each
-        // to at most MaxStructuralStream bytes, and all of a file's together to at most StructuralBudget, so that a few
-        // kilobytes of Flate (or several Flate filters in a row) cannot inflate to gigabytes.
+        // Some streams are decoded while a file is opened, before anything else can be checked: cross-reference and object
+        // streams, and metadata streams of an encrypted file that may be unencrypted. Each is decoded to at most
+        // MaxStructuralStream bytes, and all of a file's together to at most StructuralBudget, so that a few kilobytes of
+        // Flate (or several Flate filters in a row) cannot inflate to gigabytes.
         internal const long MaxStructuralStream = 64L * 1024 * 1024;
-        long StructuralBudget => Math.Max(256L * 1024 * 1024, 64L * Math.Max(0L, _document.FileSize));
-        long _structuralDecoded;   // on the document's parser
+        static long StructuralBudget(PdfDocument? document) => Math.Max(256L * 1024 * 1024, 64L * Math.Max(0L, document?.FileSize ?? 0));
 
         /// <summary>
-        /// The decoded data of a cross-reference or object stream, within <see cref="MaxStructuralStream"/> and what is left
-        /// of the file's budget; beyond them <see cref="LimitExceeded"/> is thrown.
+        /// The decoded data of a cross-reference or object stream, within the limits of <see cref="DecodeWhileOpening"/>.
         /// </summary>
         internal byte[] StructuralData(PdfDictionary stream)
         {
             var raw = stream.Stream?.Value ?? [];
             var filter = stream.Elements.GetValue("/Filter");
-            if (filter == null)
-                return raw;
-            var owner = _documentParser;
-            long left = owner.StructuralBudget - owner._structuralDecoded;
+            return filter == null
+                ? raw
+                : DecodeWhileOpening(_document, raw, filter, stream.Elements.GetValue("/DecodeParms"));
+        }
+
+        /// <summary>
+        /// The decoded data of a stream the reader must decode while it opens a file, within
+        /// <see cref="MaxStructuralStream"/> and what is left of the file's budget; beyond them <see cref="LimitExceeded"/>
+        /// is thrown. After the file is open, and without a document, each call has the whole budget.
+        /// </summary>
+        internal static byte[] DecodeWhileOpening(PdfDocument? document, byte[] raw, PdfItem filter, PdfItem? decodeParms)
+        {
+            bool opening = document is { IrefTable.IsUnderConstruction: true };
+            long budget = StructuralBudget(document);
+            long left = budget - (opening ? document!.DecodedWhileOpening : 0);
             if (left <= 0)
-                throw LimitExceeded($"The file's cross-reference and object streams decode to more than {owner.StructuralBudget} bytes.");
+                throw LimitExceeded($"The streams that are decoded while the file is opened decode to more than {budget} bytes.");
             // Every filter stage counts, also bytes a predictor then drops: otherwise a stream could inflate a lot and
             // charge nothing.
             var limit = new Filters.DecodeLimit(MaxStructuralStream, left);
             try
             {
-                return Filters.Filtering.Decode(raw, filter, stream.Elements.GetValue("/DecodeParms"), limit);
+                return Filters.Filtering.Decode(raw, filter, decodeParms, limit);
             }
             finally
             {
-                owner._structuralDecoded += limit.Spent;
+                if (opening)
+                    document!.DecodedWhileOpening += limit.Spent;
             }
         }
 

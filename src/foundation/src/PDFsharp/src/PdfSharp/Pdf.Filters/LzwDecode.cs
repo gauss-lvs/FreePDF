@@ -32,64 +32,8 @@ namespace PdfSharp.Pdf.Filters
             if (data[0] == 0x00 && data[1] == 0x01)
                 throw new Exception("LZW flavor not supported.");
 
-            MemoryStream outputStream = new MemoryStream();
-
-            InitializeDictionary();
-
-            _data = data;
-            _bytePointer = 0;
-            _nextData = 0;
-            _nextBits = 0;
-            int code, oldCode = 0;
-            byte[] str;
-
-            void Charge(int written)
-            {
-                if (limit == null)
-                    return;
-                limit.Charge(written);
-                if (outputStream.Length > limit.PerStage)
-                    throw IO.Parser.LimitExceeded($"LZW data decodes to more than {limit.PerStage} bytes.");
-            }
-
-            while ((code = NextCode) != 257)
-            {
-                if (code == 256)
-                {
-                    InitializeDictionary();
-                    code = NextCode;
-                    if (code == 257)
-                    {
-                        break;
-                    }
-                    outputStream.Write(_stringTable[code], 0, _stringTable[code].Length);
-                    oldCode = code;
-                    Charge(_stringTable[code].Length);
-
-                }
-                else
-                {
-                    if (code < _tableIndex)
-                    {
-                        str = _stringTable[code];
-                        outputStream.Write(str, 0, str.Length);
-                        AddEntry(_stringTable[oldCode], str[0]);
-                        oldCode = code;
-                        Charge(str.Length);
-                    }
-                    else
-                    {
-                        // The code names the entry being defined right now: the previous string followed by its own
-                        // first byte. Only the previous string was written, so one byte was lost each time.
-                        str = _stringTable[oldCode];
-                        AddEntry(str, str[0]);
-                        str = _stringTable[_tableIndex - 1];
-                        outputStream.Write(str, 0, str.Length);
-                        oldCode = code;
-                        Charge(str.Length);
-                    }
-                }
-            }
+            // The filter is one object for all documents of the process, so it keeps no state of its own.
+            var outputStream = new Decoder(data, limit).Run();
 
             if (outputStream.Length >= 0)
             {
@@ -103,79 +47,147 @@ namespace PdfSharp.Pdf.Filters
             return [];
         }
 
-        /// <summary>
-        /// Initialize the dictionary.
-        /// </summary>
-        void InitializeDictionary()
-        {
-            _stringTable = new byte[8192][];
+        // The strings of one byte, which every table starts with. They are only read.
+        static readonly byte[][] SingleBytes = Enumerable.Range(0, 256).Select(value => new[] { (byte)value }).ToArray();
 
-            for (int i = 0; i < 256; i++)
+        // The state of one call.
+        sealed class Decoder
+        {
+            const int ClearCode = 256;
+            const int EndCode = 257;
+            const int FirstEntry = 258;
+
+            internal Decoder(byte[] data, DecodeLimit? limit)
             {
-                _stringTable[i] = new byte[1];
-                _stringTable[i][0] = (byte)i;
+                _data = data;
+                _limit = limit;
+                Array.Copy(SingleBytes, _stringTable, SingleBytes.Length);
+                ClearTable();
             }
 
-            _tableIndex = 258;
-            _bitsToGet = 9;
-        }
-
-        /// <summary>
-        /// Add a new entry to the Dictionary.
-        /// </summary>
-        void AddEntry(byte[] oldstring, byte newstring)
-        {
-            int length = oldstring.Length;
-            byte[] str = new byte[length + 1];
-            Array.Copy(oldstring, 0, str, 0, length);
-            str[length] = newstring;
-
-            _stringTable[_tableIndex++] = str;
-
-            if (_tableIndex == 511)
-                _bitsToGet = 10;
-            else if (_tableIndex == 1023)
-                _bitsToGet = 11;
-            else if (_tableIndex == 2047)
-                _bitsToGet = 12;
-        }
-
-        /// <summary>
-        /// Returns the next set of bits.
-        /// </summary>
-        int NextCode
-        {
-            get
+            internal MemoryStream Run()
             {
-                try
-                {
-                    _nextData = (_nextData << 8) | (_data[_bytePointer++] & 0xff);
-                    _nextBits += 8;
+                int code, oldCode = 0;
+                byte[] str;
 
-                    if (_nextBits < _bitsToGet)
+                while ((code = NextCode) != EndCode)
+                {
+                    if (code == ClearCode)
+                    {
+                        ClearTable();
+                        code = NextCode;
+                        if (code == EndCode)
+                        {
+                            break;
+                        }
+                        Write(_stringTable[code]);
+                        oldCode = code;
+                    }
+                    else
+                    {
+                        if (code < _tableIndex)
+                        {
+                            str = _stringTable[code];
+                            _output.Write(str, 0, str.Length);
+                            AddEntry(_stringTable[oldCode], str[0]);
+                            oldCode = code;
+                            Charge(str.Length);
+                        }
+                        else
+                        {
+                            // The code names the entry being defined right now: the previous string followed by its own
+                            // first byte. Only the previous string was written, so one byte was lost each time.
+                            str = _stringTable[oldCode];
+                            AddEntry(str, str[0]);
+                            str = _stringTable[_tableIndex - 1];
+                            oldCode = code;
+                            Write(str);
+                        }
+                    }
+                }
+                return _output;
+            }
+
+            void Write(byte[] str)
+            {
+                _output.Write(str, 0, str.Length);
+                Charge(str.Length);
+            }
+
+            void Charge(int written)
+            {
+                if (_limit == null)
+                    return;
+                _limit.Charge(written);
+                if (_output.Length > _limit.PerStage)
+                    throw IO.Parser.LimitExceeded($"LZW data decodes to more than {_limit.PerStage} bytes.");
+            }
+
+            // Forgets the entries. The table itself is kept: a clear code costs no more than the entries added since the
+            // last one, which the output paid for.
+            void ClearTable()
+            {
+                if (_tableIndex > FirstEntry)
+                    Array.Clear(_stringTable, FirstEntry, Math.Min(_tableIndex, _stringTable.Length) - FirstEntry);
+                _tableIndex = FirstEntry;
+                _bitsToGet = 9;
+            }
+
+            // Adds a new entry to the table.
+            void AddEntry(byte[] oldstring, byte newstring)
+            {
+                int length = oldstring.Length;
+                byte[] str = new byte[length + 1];
+                Array.Copy(oldstring, 0, str, 0, length);
+                str[length] = newstring;
+
+                _stringTable[_tableIndex++] = str;
+
+                if (_tableIndex == 511)
+                    _bitsToGet = 10;
+                else if (_tableIndex == 1023)
+                    _bitsToGet = 11;
+                else if (_tableIndex == 2047)
+                    _bitsToGet = 12;
+            }
+
+            // Returns the next set of bits; the end code after the last one.
+            int NextCode
+            {
+                get
+                {
+                    try
                     {
                         _nextData = (_nextData << 8) | (_data[_bytePointer++] & 0xff);
                         _nextBits += 8;
+
+                        if (_nextBits < _bitsToGet)
+                        {
+                            _nextData = (_nextData << 8) | (_data[_bytePointer++] & 0xff);
+                            _nextBits += 8;
+                        }
+
+                        int code = (_nextData >> (_nextBits - _bitsToGet)) & AndTable[_bitsToGet - 9];
+                        _nextBits -= _bitsToGet;
+
+                        return code;
                     }
-
-                    int code = (_nextData >> (_nextBits - _bitsToGet)) & _andTable[_bitsToGet - 9];
-                    _nextBits -= _bitsToGet;
-
-                    return code;
-                }
-                catch
-                {
-                    return 257;
+                    catch
+                    {
+                        return EndCode;
+                    }
                 }
             }
-        }
 
-        readonly int[] _andTable = [511, 1023, 2047, 4095];
-        byte[][] _stringTable = default!;
-        byte[] _data = default!;
-        int _tableIndex, _bitsToGet = 9;
-        int _bytePointer;
-        int _nextData = 0;
-        int _nextBits = 0;
+            static readonly int[] AndTable = [511, 1023, 2047, 4095];
+            readonly byte[] _data;
+            readonly DecodeLimit? _limit;
+            readonly MemoryStream _output = new();
+            readonly byte[][] _stringTable = new byte[8192][];
+            int _tableIndex = FirstEntry, _bitsToGet = 9;
+            int _bytePointer;
+            int _nextData = 0;
+            int _nextBits = 0;
+        }
     }
 }
