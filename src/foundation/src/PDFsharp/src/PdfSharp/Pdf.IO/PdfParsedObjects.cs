@@ -11,6 +11,8 @@ namespace PdfSharp.Pdf.IO
     /// verifier compares across revisions, entry by entry, and walks to find what reaches what. A typed object can differ
     /// from the file: a box read as a rectangle no longer refers to the object the file names, and reading the bookmarks
     /// sets their /Parent, /Prev and /Last, so that a change to such a value would not show. Stream data is kept as a hash.
+    /// The copy holds what a viewer reads: an object that a newer cross-reference section frees or gives another
+    /// generation is left out, and a string keeps the bytes it had in the file, which decoding it as text can lose.
     /// </summary>
     sealed class PdfParsedObjects
     {
@@ -20,14 +22,16 @@ namespace PdfSharp.Pdf.IO
         }
 
         /// <summary>
-        /// Copies the objects of a document whose file the reader has just read, before they are typed.
+        /// Copies the objects of a document whose file the reader has just read, before they are typed and before its
+        /// strings are decoded as text. Objects that a newer cross-reference section shadows are left out
+        /// (<see cref="Parser.ShadowedObjects"/>).
         /// </summary>
-        internal static PdfParsedObjects Record(PdfDocument document)
+        internal static PdfParsedObjects Record(PdfDocument document, IReadOnlyCollection<PdfObjectID> shadowed)
         {
             var result = new PdfParsedObjects(document);
             foreach (var reference in document.IrefTable.AllReferences)
             {
-                if (reference.Value is not { } value)
+                if (reference.Value is not { } value || shadowed.Contains(reference.ObjectID))
                     continue;
                 // Numbers, names and strings that are objects of their own are copied as they are.
                 PdfObject copy;
@@ -37,6 +41,11 @@ namespace PdfSharp.Pdf.IO
                 {
                     copy = value.Clone();
                     result.Entries++;
+                    if (value is PdfStringObject text && copy is PdfStringObject textCopy)
+                    {
+                        result._strings[textCopy] = text.GetRawBytes();
+                        textCopy.TryRereadAsUnicode();
+                    }
                 }
                 result.ReferenceTo(reference.ObjectID).Value = copy;
                 if (value is PdfDictionary { Stream: { } stream })
@@ -101,8 +110,106 @@ namespace PdfSharp.Pdf.IO
                 if (oldStream == null || newStream == null || !PdfIncrementalUpdate.Same(oldStream, newStream))
                     return false;
             }
-            return PdfIncrementalUpdate.Same(Serialize(before.Document, old), Serialize(after.Document, now));
+            return SameValue(before.Document, old, after.Document, now);
         }
+
+        /// <summary>
+        /// Whether two items have the same value, as a viewer reads them: references by the object they name, numbers by
+        /// their value (an integer and a real alike), strings by their bytes as parsed, names, booleans and nulls by value,
+        /// dictionaries by their entries in any order, arrays element by element. Another item, or a string not copied
+        /// from a file, is compared as it is written.
+        /// </summary>
+        internal static bool SameValue(PdfDocument firstDocument, PdfItem first, PdfDocument secondDocument, PdfItem second)
+        {
+            switch (first, second)
+            {
+                case (PdfReference firstReference, PdfReference secondReference):
+                    return firstReference.ObjectID == secondReference.ObjectID;
+
+                case (PdfDictionary firstDictionary, PdfDictionary secondDictionary):
+                    if (firstDictionary.Elements.Count != secondDictionary.Elements.Count)
+                        return false;
+                    foreach (var key in firstDictionary.Elements.Keys)
+                    {
+                        if (firstDictionary.Elements[key] is not { } firstValue || secondDictionary.Elements[key] is not { } secondValue
+                            || !SameValue(firstDocument, firstValue, secondDocument, secondValue))
+                            return false;
+                    }
+                    return true;
+
+                case (PdfArray firstArray, PdfArray secondArray):
+                    if (firstArray.Elements.Count != secondArray.Elements.Count)
+                        return false;
+                    for (int index = 0; index < firstArray.Elements.Count; index++)
+                    {
+                        if (!SameValue(firstDocument, firstArray.Elements[index], secondDocument, secondArray.Elements[index]))
+                            return false;
+                    }
+                    return true;
+
+                case (PdfNumber or PdfNumberObject, PdfNumber or PdfNumberObject):
+                    return SameNumber(first, second);
+
+                case (PdfName or PdfNameObject, PdfName or PdfNameObject):
+                    return String.Equals(first.ToString(), second.ToString(), StringComparison.Ordinal);
+
+                case (PdfBoolean or PdfBooleanObject, PdfBoolean or PdfBooleanObject):
+                    return BooleanValue(first) == BooleanValue(second);
+
+                case (PdfNull or PdfNullObject, PdfNull or PdfNullObject):
+                    return true;
+
+                case (PdfString or PdfStringObject, PdfString or PdfStringObject)
+                    when firstDocument.ParsedObjects?.RawString(first) is { } firstBytes
+                         && secondDocument.ParsedObjects?.RawString(second) is { } secondBytes:
+                    return PdfIncrementalUpdate.Same(firstBytes, secondBytes);
+
+                case (PdfReference or PdfDictionary or PdfArray or PdfNumber or PdfNumberObject or PdfName or PdfNameObject
+                    or PdfBoolean or PdfBooleanObject or PdfNull or PdfNullObject, _):
+                case (_, PdfReference or PdfDictionary or PdfArray or PdfNumber or PdfNumberObject or PdfName or PdfNameObject
+                    or PdfBoolean or PdfBooleanObject or PdfNull or PdfNullObject):
+                    // Items of two kinds differ, unless one is a kind this comparison does not know.
+                    if (IsKnown(first) && IsKnown(second))
+                        return false;
+                    break;
+            }
+            return PdfIncrementalUpdate.Same(Serialize(firstDocument, first), Serialize(secondDocument, second));
+        }
+
+        static bool IsKnown(PdfItem item) => item is PdfReference or PdfDictionary or PdfArray or PdfNumber or PdfNumberObject
+            or PdfName or PdfNameObject or PdfBoolean or PdfBooleanObject or PdfNull or PdfNullObject or PdfString or PdfStringObject;
+
+        static bool SameNumber(PdfItem first, PdfItem second)
+        {
+            var firstInteger = Integer(first);
+            var secondInteger = Integer(second);
+            if (firstInteger != null && secondInteger != null)
+                return firstInteger == secondInteger;
+            return Real(first) is { } firstReal && Real(second) is { } secondReal && firstReal.Equals(secondReal);
+
+            static long? Integer(PdfItem item) => item switch
+            {
+                PdfInteger number => number.Value,
+                PdfIntegerObject number => number.Value,
+                PdfLongInteger number => number.Value,
+                PdfLongIntegerObject number => number.Value,
+                _ => null,
+            };
+
+            static double? Real(PdfItem item) => item switch
+            {
+                PdfReal number => number.Value,
+                PdfRealObject number => number.Value,
+                _ => Integer(item),
+            };
+        }
+
+        static bool BooleanValue(PdfItem item) => item is PdfBoolean { Value: true } or PdfBooleanObject { Value: true };
+
+        /// <summary>
+        /// The bytes of a string of this copy as the file has them, or null for an item this copy did not make.
+        /// </summary>
+        internal byte[]? RawString(PdfItem item) => _strings.TryGetValue(item, out var bytes) ? bytes : null;
 
         /// <summary>
         /// An item as it is written, in compact layout, references as "n g R".
@@ -140,8 +247,15 @@ namespace PdfSharp.Pdf.IO
                         arrayCopy.Elements.Add(Copy(element));
                     return arrayCopy;
 
+                case PdfString text:
+                    // A copy that keeps the bytes as parsed; it is decoded as text the way the document's string is.
+                    var textCopy = (PdfString)text.Clone();
+                    _strings[textCopy] = text.GetRawBytes();
+                    textCopy.TryRereadAsUnicode();
+                    return textCopy;
+
                 default:
-                    // Numbers, names, strings, booleans and null: typing replaces such an entry, but does not change it.
+                    // Numbers, names, booleans and null: typing replaces such an entry, but does not change it.
                     return item;
             }
         }
@@ -164,5 +278,7 @@ namespace PdfSharp.Pdf.IO
 
         readonly Dictionary<PdfObjectID, PdfReference> _references = new();
         readonly Dictionary<PdfObjectID, byte[]> _streams = new();
+        // Strings by identity: PdfString and PdfStringObject keep object equality.
+        readonly Dictionary<PdfItem, byte[]> _strings = new();
     }
 }

@@ -437,7 +437,7 @@ namespace PdfSharp.Pdf.IO
             var oldItem = oldForm.Elements[SignatureFlags];
             var newItem = newForm.Elements[SignatureFlags];
             if (oldItem == null && newItem == null
-                || oldItem != null && newItem != null && Same(Serialize(old.View.Document, oldItem), Serialize(now.View.Document, newItem)))
+                || oldItem != null && newItem != null && PdfParsedObjects.SameValue(old.View.Document, oldItem, now.View.Document, newItem))
             {
                 return;
             }
@@ -621,7 +621,7 @@ namespace PdfSharp.Pdf.IO
                 {
                     var oldValue = oldDictionary.Elements[key];
                     var newValue = newDictionary.Elements[key];
-                    if (oldValue == null || newValue == null || !Same(Serialize(old.View.Document, oldValue), Serialize(now.View.Document, newValue)))
+                    if (oldValue == null || newValue == null || !PdfParsedObjects.SameValue(old.View.Document, oldValue, now.View.Document, newValue))
                         result.Add(key);
                 }
                 var oldData = old.View.StreamData(oldDictionary);
@@ -633,7 +633,7 @@ namespace PdfSharp.Pdf.IO
                 }
                 return result;
             }
-            if (!Same(Serialize(old.View.Document, oldObject), Serialize(now.View.Document, newObject)))
+            if (!PdfParsedObjects.SameValue(old.View.Document, oldObject, now.View.Document, newObject))
                 result.Add("its content");
             return result;
         }
@@ -713,15 +713,6 @@ namespace PdfSharp.Pdf.IO
         }
 
         static PdfItem? Resolve(PdfItem? item) => item is PdfReference reference ? reference.Value : item;
-
-        // An item as it is written, in compact layout.
-        static byte[] Serialize(PdfDocument document, PdfItem item)
-        {
-            using var buffer = new MemoryStream();
-            var writer = new PdfWriter(buffer, document, null) { Layout = PdfWriterLayout.Compact };
-            item.WriteObject(writer);
-            return buffer.ToArray();
-        }
 
         static bool Same(byte[] first, byte[] second) => first.Length == second.Length && first.SequenceEqual(second);
 

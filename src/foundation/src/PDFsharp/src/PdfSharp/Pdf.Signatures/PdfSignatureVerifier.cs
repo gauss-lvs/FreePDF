@@ -1321,7 +1321,7 @@ namespace PdfSharp.Pdf.Signatures
             _ => null,
         };
 
-        // A trailer entry as parsed is the same object (by reference) or the same direct value (by its written form).
+        // A trailer entry as parsed is the same object (by reference) or the same direct value.
         static bool SameTrailerEntry(PdfParsedObjects revision, PdfParsedObjects document, string key)
         {
             var before = revision.Trailer.Elements[key];
@@ -1330,8 +1330,7 @@ namespace PdfSharp.Pdf.Signatures
                 return (before as PdfReference)?.ObjectID == (after as PdfReference)?.ObjectID;
             if (before != null && after != null)
             {
-                return PdfIncrementalUpdate.Same(PdfParsedObjects.Serialize(revision.Document, before),
-                    PdfParsedObjects.Serialize(document.Document, after));
+                return PdfParsedObjects.SameValue(revision.Document, before, document.Document, after);
             }
             return before == null && after == null;
         }

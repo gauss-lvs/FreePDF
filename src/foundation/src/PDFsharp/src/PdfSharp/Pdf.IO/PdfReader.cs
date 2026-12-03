@@ -496,11 +496,12 @@ namespace PdfSharp.Pdf.IO
                 // Placeholder references are used, when reading indirect objects referring objects stored in object streams before reading and decoding them.
                 FinalizeReferences();
 
-                RereadUnicodeStrings();
-
-                // Nothing is typed yet: the catalog and the pages are typed below.
+                // Nothing is typed yet: the catalog and the pages are typed below. The copy keeps each string's bytes,
+                // which decoding it as text below can lose.
                 if (_options.KeepParsedObjects)
-                    _document.ParsedObjects = PdfParsedObjects.Record(_document);
+                    _document.ParsedObjects = PdfParsedObjects.Record(_document, parser.ShadowedObjects);
+
+                RereadUnicodeStrings();
 
                 if (parser.RepairedCrossReferences)
                     _document.RepairedWhileReading = true;
