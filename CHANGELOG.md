@@ -26,6 +26,26 @@
   the bytes of the stream itself, so the stream changed while its `/Length` did not.
 - Data in ASCIIHex, ASCII85 or DCT that counts against a limit is judged by exactly what it decodes to: white
   space is not counted, and DCT data passes through the filter as it is.
+- The signature check of later changes reads each revision as the file has it, before FreePDF gives any object a
+  type, and compares every object that either revision reaches, entry by entry. It compared typed objects: a page's
+  /MediaBox was read as a rectangle, which no longer referred to the object the file names, and reading the bookmarks
+  set their /Parent, /Prev and /Last and limited /C. So a later change to an array that is a page's /MediaBox and also
+  its /Annots, or to one of those bookmark values, went unseen and the signature stayed Valid. These were the two known
+  limits of 7.10.1 to 7.18.1; both are closed. The tests listed seven cells of the first kind: the four with the
+  /MediaBox array were a gap for files whose signer keeps that array as it is, and the three with a bookmark that a
+  widget also lists as an appearance were refused already when signed by hand.
+- After a signature, the form's /SigFlags may only gain the flags a new signature sets (1 and 2). Clearing a flag or
+  setting another is a change, and a missing or null entry counts as 0; any value passed.
+- An object that a later revision removes while the file still refers to it counts as changed.
+- The changes are judged in the order of their object numbers. When an update makes several, the reason may name
+  another part of the same change: for example the page's /Annots instead of the form's /Fields for a new field.
+- The signature check opens the file and the earlier revisions it reads on their own within one budget for the
+  streams they decode while they are opened: four times that of one opening, 1 GiB or 256 times the file's size. Each
+  opening had a budget of its own, so a file with 64 revisions could decode about 15 GiB. An opening that a limit
+  refuses is no longer tried again in Import mode, which decoded the same streams again.
+- An empty stream in the /Certs of the document security store is left out on every platform. Before .NET 9 it
+  gave an empty certificate on Windows, and the signature check then failed with a NullReferenceException, so every
+  signature of the file was Indeterminate.
 
 ## 7.18.1
 

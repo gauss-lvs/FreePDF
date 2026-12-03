@@ -235,19 +235,16 @@ for a role (an appearance, an annotation, the document information or
 metadata, validation data) holds only for an object the document reaches
 through that role alone. Actions and JavaScript are not judged for what they
 would show or hide when run.
-The check of later changes has two known limits. First, it assumes that an
-ordinary producer made the signed revision. A file that was built before
-signing so that one object has two roles can pass a later change to that
-object. Two cases are known. One is an array that is a page's /MediaBox and
-also its /Annots. The other is a bookmark that a form widget also lists as an
-appearance. Second, the check does not compare the values that FreePDF sets
-when it opens a file. These are the /Parent, /Prev and /Last of a bookmark,
-and the /SigFlags of a form that is an object of its own. Since 7.10.1 a page
-keeps the /Parent of the file in Append mode, so the check compares it. A
-viewer may take what a page inherits from the node that /Parent names. In a
-test, PDFium 159.0.8149.0 did, and poppler 25.03.0 and MuPDF 1.25.1 did not.
-Where no change after the signature is acceptable, require `CoversWholeFile`,
-or compare the revisions yourself.
+Since 7.19.0 the check of later changes reads each revision as the file has
+it, before FreePDF gives any object a type, and compares every object that
+either revision reaches, entry by entry. From 7.10.1 to 7.18.1 it compared
+typed objects and had two known limits, which are closed: an array that is a
+page's /MediaBox and also its /Annots could pass a later change, and the
+values FreePDF sets when it opens a file (the /Parent, /Prev and /Last of a
+bookmark, and the /SigFlags of a form that is an object of its own) were not
+compared. After a signature, /SigFlags may only gain the flags a new
+signature sets. Where no change after the signature is acceptable, require
+`CoversWholeFile`, or compare the revisions yourself.
 Since 7.10.1 a file with more than `MaxRevisions` revisions or `MaxSignatures`
 signatures (64 each by default) throws instead of being checked, earlier
 revisions are read one at a time and only where a revision ends, and DSS
@@ -271,7 +268,10 @@ size together, counting every filter stage's output, also output a predictor
 then drops or that damaged data cuts short; a file beyond that throws
 `PdfReaderException`. Since 7.18.1 the metadata streams of an encrypted file
 whose `EncryptMetadata` is false count against the same limits, because the
-reader decodes them to see whether they are encrypted. Other streams
+reader decodes them to see whether they are encrypted. Since 7.19.0 the
+signature check opens the file and the earlier revisions it reads on their
+own within one budget for all of them, four times that of one opening, and
+does not open one again in Import mode after a limit refused it. Other streams
 (page content, images, fonts) are decoded only when they are used. Since 7.19.0
 these operations decode at most `PdfReaderOptions.MaxDecodedStreamBytes`
 (256 MiB by default) each, counting every filter stage and each time a stream
