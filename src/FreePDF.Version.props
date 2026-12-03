@@ -2,7 +2,7 @@
   <PropertyGroup>
     <FreePDFVersionMajor>7</FreePDFVersionMajor>
     <FreePDFVersionMinor>19</FreePDFVersionMinor>
-    <FreePDFVersionPatch>0</FreePDFVersionPatch>
+    <FreePDFVersionPatch>1</FreePDFVersionPatch>
     <FreePDFVersionLabel></FreePDFVersionLabel>
     <SemVer>$(FreePDFVersionMajor).$(FreePDFVersionMinor).$(FreePDFVersionPatch)</SemVer>
     <SemVer Condition="'$(FreePDFVersionLabel)' != ''">$(SemVer)-$(FreePDFVersionLabel)</SemVer>
