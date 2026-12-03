@@ -6,14 +6,15 @@
   changes that array. Opening dropped those entries from the array itself, and a save or a signature wrote it
   so: when the array was also the page's `/MediaBox`, the saved or signed page lost its box and read as US
   Letter. The page now gets a new array with only its annotations, and the file's array stays as it is. An array
-  whose other entries are only `null` is cleaned up in place, as before.
+  whose other entries are only `null`, and an array that several pages list, are cleaned up in place, as before:
+  a copy for each page would cost pages times entries.
 - Opening a form types only streams under a widget's `/AP` as form XObjects. It also typed dictionaries and
   objects that already had a type: a bookmark that a widget listed as an appearance made the outline root a form
   XObject, and saving or signing then replaced the file's `/Outlines` with an empty one, so the bookmarks were
   gone.
 - Signing a form whose `/SigFlags` is not a number (`null`, a string, a name) sets SignaturesExist and
   AppendOnly; it threw InvalidOperationException. A number that lacks one of them (4, 5) now gets both: only
-  values below 3 were raised.
+  values below 3 were raised. The other flags of the number stay, also when `/SigFlags` refers to it.
 - The ASCII85 filter logs the characters outside its alphabet once per stream, with their count. It logged an
   error for each one, a call with its own argument array for every such byte of a stream.
 

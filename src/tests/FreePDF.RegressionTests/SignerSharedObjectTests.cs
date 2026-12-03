@@ -93,6 +93,28 @@ public class SignerSharedObjectTests
         Assert.Equal(expected, document.Catalog.Elements.GetDictionary("/AcroForm")!.Elements.GetInteger("/SigFlags"));
     }
 
+    // A /SigFlags that refers to a number is read as that number: 7 stays 7 and 5 gains AppendOnly. Taking only direct
+    // numbers set it to 3, which clears a flag, and a later signature check refuses a cleared flag.
+    [Theory]
+    [InlineData("7", 7)]
+    [InlineData("5", 7)]
+    [InlineData("null", 3)]
+    public void Signing_reads_signature_flags_that_are_an_object_of_their_own(string flags, int expected)
+    {
+        var pdf = TestPdf.Create(
+        [
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] /SigFlags 4 0 R >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+            flags,
+        ]);
+
+        var signed = Sign(pdf, null);
+
+        using var document = PdfReader.Open(new MemoryStream(signed), PdfDocumentOpenMode.Import);
+        Assert.Equal(expected, document.Catalog.Elements.GetDictionary("/AcroForm")!.Elements.GetInteger("/SigFlags"));
+    }
+
     static byte[] Sign(byte[] pdf, PdfCertificationLevel? certification)
     {
         using var document = PdfReader.Open(new MemoryStream(pdf), PdfDocumentOpenMode.Append);

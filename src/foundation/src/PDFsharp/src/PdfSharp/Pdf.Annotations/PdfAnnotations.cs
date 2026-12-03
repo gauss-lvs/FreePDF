@@ -176,16 +176,28 @@ namespace PdfSharp.Pdf.Annotations
             }
 
             static void CreateAnnotationObjects(PdfDocument doc)
-            {
-                foreach (var page in doc.Catalog.Pages)
-                    PreparePage(page);
-            }
+                => PreparePages(doc.Catalog.Pages);
 
             /// <summary>
-            /// Types the annotations of a page: after reading, and for pages added to a document later
+            /// Types the annotations of pages: after reading, and for pages added to a document later
             /// (PdfDocument.AppendPages).
             /// </summary>
-            public static void PreparePage(PdfPage page)
+            public static void PreparePages(IEnumerable<PdfPage> pages)
+            {
+                var list = pages.ToList();
+                // The arrays of their own that more than one of these pages lists as its /Annots.
+                var seen = new HashSet<PdfObjectID>();
+                var shared = new HashSet<PdfObjectID>();
+                foreach (var page in list)
+                {
+                    if (page.Elements.GetArray(PdfPage.Keys.Annots) is { IsIndirect: true } annots && !seen.Add(annots.ObjectID))
+                        shared.Add(annots.ObjectID);
+                }
+                foreach (var page in list)
+                    PreparePage(page, shared);
+            }
+
+            static void PreparePage(PdfPage page, HashSet<PdfObjectID> sharedArrays)
             {
                 var annots = page.Elements.GetArray(PdfPage.Keys.Annots);
                 if (annots == null)
@@ -193,8 +205,10 @@ namespace PdfSharp.Pdf.Annotations
 
                 // An array of its own that holds numbers, names or strings may have another role as well, for example
                 // the page's /MediaBox: dropping them from the array itself would change that role too, and saving
-                // would write it so. The page gets a new array with only the annotations; the file's array stays.
-                if (annots.IsIndirect && HoldsOtherValues(annots))
+                // would write it so. The page gets a new array with only the annotations; the file's array stays. An
+                // array that several pages list is cleaned up in place, as before: a copy for each page would cost
+                // pages x entries.
+                if (annots.IsIndirect && !sharedArrays.Contains(annots.ObjectID) && HoldsOtherValues(annots))
                 {
                     var own = new PdfArray(page.Owner);
                     foreach (var item in annots.Elements)
