@@ -272,8 +272,18 @@ then drops or that damaged data cuts short; a file beyond that throws
 `PdfReaderException`. Since 7.18.1 the metadata streams of an encrypted file
 whose `EncryptMetadata` is false count against the same limits, because the
 reader decodes them to see whether they are encrypted. Other streams
-(page content, images, fonts) are decoded only when they are used, without
-such a limit. It
+(page content, images, fonts) are decoded only when they are used. Since 7.19.0
+these operations decode at most `PdfReaderOptions.MaxDecodedStreamBytes`
+(256 MiB by default) each, counting every filter stage and each time a stream
+is listed: a stream's `UnfilteredValue` and the other stream methods, page
+content for `XGraphics.FromPdfPage`, `ContentReader` and `XPdfForm`,
+attachments, and the document security store when validation data is added.
+Page content that a document keeps decoded for drawing may total that much, or
+64 times its encoded size if that is more. Beyond that `PdfReaderException` is
+thrown and the document is left as it was. `PdfDocument.MaxDecodedStreamBytes`
+sets the limit for a new document, and `XPdfForm.FromFile` and `FromStream`
+take reader options for the file they open. Text extraction, the accessibility
+scan and XMP metadata keep their own limits. The signature check
 is a technical check: EU trusted lists,
 qualified status, signature policies and ETSI validation reports are not
 covered, and RSASSA-PSS signatures on certificates, OCSP responses and CRLs are

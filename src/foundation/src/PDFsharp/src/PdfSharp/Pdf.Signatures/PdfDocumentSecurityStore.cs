@@ -32,6 +32,23 @@ namespace PdfSharp.Pdf.Signatures
                 return 0;
 
             var dss = document.Catalog.Elements.GetDictionary("/DSS");
+
+            // What the DSS holds is read first, all of it within one limit (PdfReaderOptions.MaxDecodedStreamBytes), so
+            // that a refusal changes nothing.
+            var limit = PdfDictionary.PdfStream.NewLimit(document);
+            var held = new Dictionary<string, List<byte[]>>();
+            foreach (var (key, items) in lists)
+            {
+                var present = new List<byte[]>();
+                var existing = items.Count == 0 ? null : dss?.Elements.GetArray(key);
+                for (int index = 0; index < (existing?.Elements.Count ?? 0); index++)
+                {
+                    if (existing!.Elements.GetDictionary(index)?.Stream is { } data)
+                        present.Add(data.Decode(limit));
+                }
+                held[key] = present;
+            }
+
             if (dss == null)
             {
                 dss = new PdfDictionary(document);
@@ -50,12 +67,7 @@ namespace PdfSharp.Pdf.Signatures
                     array = new PdfArray(document);
                     dss.Elements[key] = array;
                 }
-                var present = new List<byte[]>();
-                for (int index = 0; index < array.Elements.Count; index++)
-                {
-                    if (array.Elements.GetDictionary(index)?.Stream?.UnfilteredValue is { } data)
-                        present.Add(data);
-                }
+                var present = held[key];
                 foreach (var item in items)
                 {
                     if (present.Any(data => data.AsSpan().SequenceEqual(item)))

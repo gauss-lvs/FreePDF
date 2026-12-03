@@ -338,7 +338,8 @@ namespace PdfSharp.Drawing
                     break;
 
                 case XGraphicsPdfPageOptions.Replace:
-                    page.Contents.Elements.Clear();
+                    // What is replaced is not decoded.
+                    page.ClearContents();
                     goto case XGraphicsPdfPageOptions.Append;
 
                 default:

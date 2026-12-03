@@ -151,7 +151,7 @@ namespace PdfSharp.Pdf.Advanced
             public Selector(XForm form)
             {
                 // HACK_OLD: just use full path to identify
-                Path = form._path.ToLowerInvariant();
+                Path = (form is XPdfForm pdfForm ? pdfForm.ImportKey : form._path).ToLowerInvariant();
             }
 
             /// <summary>

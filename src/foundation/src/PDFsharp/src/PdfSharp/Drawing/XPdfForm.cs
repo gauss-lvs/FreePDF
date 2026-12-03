@@ -30,7 +30,7 @@ namespace PdfSharp.Drawing
         /// document. Furthermore, because XPdfForm can occupy very much memory, it is recommended to
         /// dispose XPdfForm objects if not needed anymore.
         /// </summary>
-        internal XPdfForm(string path)
+        internal XPdfForm(string path, PdfReaderOptions? options = null)
         {
             path = ExtractPageNumber(path, out var pageNumber);
 
@@ -42,6 +42,13 @@ namespace PdfSharp.Drawing
                 throw new ArgumentException("The specified file has no valid PDF file header.", nameof(path));
 
             _path = path;
+            // With options the form opens the file with them, for itself: the document other forms of the file share
+            // is opened with the default options. A document the form is drawn in imports it apart from them (FreePDF).
+            if (options != null)
+            {
+                _externalDocument = PdfReader.Open(path, PdfDocumentOpenMode.Import, options);
+                _importKey = "*" + Guid.NewGuid().ToString("B");
+            }
             if (pageNumber != 0)
                 PageNumber = pageNumber;
         }
@@ -50,7 +57,8 @@ namespace PdfSharp.Drawing
         /// Initializes a new instance of the <see cref="XPdfForm"/> class from a stream.
         /// </summary>
         /// <param name="stream">The stream.</param>
-        internal XPdfForm(Stream stream)
+        /// <param name="options">The options to read the stream with; null for the default options.</param>
+        internal XPdfForm(Stream stream, PdfReaderOptions? options = null)
         {
             // Create a dummy unique path.
             _path = "*" + Guid.NewGuid().ToString("B");
@@ -58,7 +66,7 @@ namespace PdfSharp.Drawing
             if (PdfReader.TestPdfFile(stream) == 0)
                 throw new ArgumentException("The specified stream has no valid PDF file header.", nameof(stream));
 
-            _externalDocument = PdfReader.Open(stream);
+            _externalDocument = PdfReader.Open(stream, PdfDocumentOpenMode.Modify, options);
         }
 
         /// <summary>
@@ -71,12 +79,25 @@ namespace PdfSharp.Drawing
         }
 
         /// <summary>
+        /// Creates an XPdfForm from a file read with the specified options (FreePDF), for example a
+        /// <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> other than the default; null, as for
+        /// <see cref="PdfReader.Open(string, PdfReaderOptions?)"/>, for the default options.
+        /// </summary>
+        public static XPdfForm FromFile(string path, PdfReaderOptions? options) => new(path, options);
+
+        /// <summary>
         /// Creates an XPdfForm from a stream.
         /// </summary>
         public new static XPdfForm FromStream(Stream stream)
         {
             return new XPdfForm(stream);
         }
+
+        /// <summary>
+        /// Creates an XPdfForm from a stream read with the specified options (FreePDF), for example a
+        /// <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> other than the default; null for the default options.
+        /// </summary>
+        public static XPdfForm FromStream(Stream stream, PdfReaderOptions? options) => new(stream, options);
 
         /*
             void Initialize()
@@ -342,6 +363,14 @@ namespace PdfSharp.Drawing
             }
         }
         PdfDocument? _externalDocument;
+
+        /// <summary>
+        /// What a document the form is drawn in knows its external document by: the path, which forms of one file
+        /// share, or for a form that opened its file with its own reader options a key of its own (FreePDF).
+        /// </summary>
+        internal string ImportKey => _importKey ?? _path;
+
+        readonly string? _importKey;
 
         /// <summary>
         /// Extracts the page number if the path has the form 'MyFile.pdf#123' and returns

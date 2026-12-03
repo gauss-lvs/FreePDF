@@ -22,7 +22,7 @@ namespace PdfSharp.Pdf.Advanced
             : base(document, false)
         { }
 
-        internal PdfContents(PdfArray array)
+        PdfContents(PdfArray array, Dictionary<PdfDictionary, byte[]?> decoded)
             : base(array)
         {
             int count = Elements.Count;
@@ -32,16 +32,33 @@ namespace PdfSharp.Pdf.Advanced
                 var item = Elements[idx];
                 var iref = item as PdfReference;
                 // if (iref != null && iref.Value is PdfDictionary)
-                if (iref is { Value: PdfDictionary t1 } t2)
+                if (iref is { Value: PdfDictionary dict })
                 {
                     // The following line is correct!
                     // ReSharper disable once ObjectCreationAsStatement because assignment is done in constructor.
-                    if (iref.Value is not PdfContent)
-                        new PdfContent((PdfDictionary)iref.Value);
+                    if (dict is not PdfContent)
+                        new PdfContent(dict, decoded[dict]);
                 }
                 else
                     throw new InvalidOperationException("Unexpected item in a content stream array.");
             }
+        }
+
+        /// <summary>
+        /// The page's array of content streams, each stream decoded (PdfContent). All are decoded, within what the
+        /// document may keep decoded (<see cref="PdfContent.DecodeToKeep"/>), before any is changed.
+        /// </summary>
+        internal static PdfContents FromArray(PdfArray array, PdfDocument document)
+        {
+            var streams = new List<PdfDictionary>();
+            foreach (var item in array.Elements)
+            {
+                if (item is not PdfReference { Value: PdfDictionary dict })
+                    throw new InvalidOperationException("Unexpected item in a content stream array.");
+                if (dict is not PdfContent)
+                    streams.Add(dict);
+            }
+            return new PdfContents(array, PdfContent.DecodeToKeep(document, streams));
         }
 
         /// <summary>
@@ -76,22 +93,41 @@ namespace PdfSharp.Pdf.Advanced
         /// Creates a single content stream with the bytes from the array of the content streams.
         /// This operation does not modify any of the content streams in this array.
         /// </summary>
+        /// <exception cref="PdfReaderException">The streams decode, or join, to more than
+        /// <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> (FreePDF).</exception>
         public PdfContent CreateSingleContent()
         {
-            byte[] bytes = [];
-            foreach (PdfItem iref in Elements)
-            {
-                PdfDictionary cont = (PdfDictionary)((PdfReference)iref).Value;
-                var bytes1 = bytes;
-                var bytes2 = cont.Stream!.UnfilteredValue;
-                bytes = new byte[bytes1.Length + bytes2.Length + 1];
-                bytes1.CopyTo(bytes, 0);
-                bytes[bytes1.Length] = (byte)'\n';
-                bytes2.CopyTo(bytes, bytes1.Length + 1);
-            }
+            var bytes = Join(Elements.Select(iref => (PdfDictionary)((PdfReference)iref).Value), Owner);
             var content = new PdfContent(Owner);
             content.Stream = new PdfDictionary.PdfStream(bytes, content);
             return content;
+        }
+
+        /// <summary>
+        /// The streams' data joined, each after a line break, as <see cref="CreateSingleContent"/> joins them. One limit
+        /// (<see cref="PdfReaderOptions.MaxDecodedStreamBytes"/>) for all of it, which also counts what is joined as it is:
+        /// a stream listed four times counts four times. The streams are read, not changed, and joined in one pass.
+        /// </summary>
+        internal static byte[] Join(IEnumerable<PdfDictionary> streams, PdfDocument? document)
+        {
+            var limit = PdfDictionary.PdfStream.NewLimit(document);
+            var parts = new List<byte[]>();
+            long length = 0;
+            foreach (var stream in streams)
+            {
+                var part = stream.Stream!.Decode(limit, chargePlain: true);
+                parts.Add(part);
+                length += 1 + part.Length;
+            }
+            var bytes = new byte[length];
+            int at = 0;
+            foreach (var part in parts)
+            {
+                bytes[at++] = (byte)'\n';
+                part.CopyTo(bytes, at);
+                at += part.Length;
+            }
+            return bytes;
         }
 
         /// <summary>

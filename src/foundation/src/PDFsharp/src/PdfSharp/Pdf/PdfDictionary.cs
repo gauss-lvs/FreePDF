@@ -2698,6 +2698,8 @@ namespace PdfSharp.Pdf
             /// <summary>
             /// Gets the value of the stream unfiltered. The stream content is not modified by this operation.
             /// </summary>
+            /// <exception cref="PdfReaderException">The value decodes to more than
+            /// <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> (FreePDF).</exception>
             public byte[] UnfilteredValue
             {
                 get
@@ -2709,8 +2711,7 @@ namespace PdfSharp.Pdf
                         //var filter = _ownerDictionary.Elements[Keys.Filter]; #US373
                         if (filter != null)
                         {
-                            var decodeParms = _ownerDictionary.Elements.GetValue(Keys.DecodeParms);
-                            bytes = Filtering.Decode(_value, filter, decodeParms);
+                            bytes = Decode(NewLimit());
                             if (bytes == null!)
                             {
                                 string message = $"«Cannot decode filter '{filter}'»";
@@ -2729,11 +2730,64 @@ namespace PdfSharp.Pdf
             }
 
             /// <summary>
+            /// A limit of <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> of the stream's document, for one
+            /// operation.
+            /// </summary>
+            internal DecodeLimit NewLimit() => NewLimit(_ownerDictionary.Owner);
+
+            /// <inheritdoc cref="NewLimit()"/>
+            internal static DecodeLimit NewLimit(PdfDocument? document)
+            {
+                long limit = document?.MaxDecodedStreamBytes ?? PdfReaderOptions.DefaultMaxDecodedStreamBytes;
+                return new DecodeLimit(limit, limit);
+            }
+
+            /// <summary>
+            /// The stream's data with its filters applied within the limit, which every filter stage's output is charged
+            /// to; data that no filter changes (no filter, /Crypt, or filters that do not apply) is returned as it is, and
+            /// charged for its length if chargePlain is set. Beyond the limit a <see cref="PdfReaderException"/> that
+            /// names the stream is thrown (a limit refusal).
+            /// </summary>
+            internal byte[] Decode(DecodeLimit limit, bool chargePlain = false)
+            {
+                var value = _value ?? [];
+                try
+                {
+                    long spent = limit.Spent;
+                    var filter = _ownerDictionary.Elements.GetValue(Keys.Filter);
+                    var result = filter != null
+                        ? Filtering.Decode(value, filter, _ownerDictionary.Elements.GetValue(Keys.DecodeParms), limit)
+                        : value;
+                    // Every stage that gives new data charges it, so nothing charged means the data came back as it is.
+                    if (chargePlain && limit.Spent == spent)
+                        limit.Charge(result.Length);
+                    return result;
+                }
+                catch (PdfReaderException ex) when (Parser.IsLimitExceeded(ex))
+                {
+                    throw Refused(ex.Message, ex);
+                }
+            }
+
+            /// <summary>
+            /// A limit refusal that names the stream.
+            /// </summary>
+            internal PdfReaderException Refused(string reason, Exception? innerException = null)
+            {
+                var id = _ownerDictionary.ObjectID;
+                var name = id.IsEmpty ? "A stream" : $"Stream {id} R";
+                var message = $"{name}: {reason} PdfReaderOptions.MaxDecodedStreamBytes sets the limit, or PdfDocument.MaxDecodedStreamBytes for a new document.";
+                return innerException != null ? Parser.LimitExceeded(message, innerException) : Parser.LimitExceeded(message);
+            }
+
+            /// <summary>
             /// Tries to unfilter the bytes of the stream. If the stream is filtered and PDFsharp knows the filter
             /// algorithm, the stream content is replaced by its unfiltered value and the function returns true.
             /// Otherwise, the content remains untouched and the function returns false.
             /// The function is useful for analyzing existing PDF files.
             /// </summary>
+            /// <exception cref="PdfReaderException">The value decodes to more than
+            /// <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> (FreePDF); the stream is left as it was.</exception>
             [Obsolete("Not correctly implemented. Use the function TryUncompress.")]
             public bool TryUnfilter()
             {
@@ -2744,8 +2798,7 @@ namespace PdfSharp.Pdf
                     if (filter != null)
                     {
                         // PDFsharp can only uncompress streams that are compressed with the ZIP or LZH algorithm.
-                        var decodeParms = _ownerDictionary.Elements.GetValue(Keys.DecodeParms/*, VCF.NoTransform*/);
-                        var bytes = Filtering.Decode(_value, filter, decodeParms);
+                        var bytes = Decode(NewLimit());
                         if (bytes != null!)
                         {
                             _ownerDictionary.Elements.Remove(Keys.Filter);
@@ -2766,6 +2819,8 @@ namespace PdfSharp.Pdf
             /// Otherwise, the content remains untouched and the function returns false.
             /// The function is useful for analyzing existing PDF files.
             /// </summary>
+            /// <exception cref="PdfReaderException">The value decodes to more than
+            /// <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> (FreePDF); the stream is left as it was.</exception>
             public bool TryUncompress()
             {
                 if (_value != null)
@@ -2791,8 +2846,7 @@ namespace PdfSharp.Pdf
                         or PdfFilterNames.FlateDecode or PdfFilterNames.FlateDecodeAbbreviation)
                     {
                         // PDFsharp can only uncompress streams that are compressed with the ZIP or LZH algorithm.
-                        var decodeParms = _ownerDictionary.Elements.GetValue(Keys.DecodeParms/*, VCF.NoTransform*/);
-                        var bytes = Filtering.Decode(_value, filter, decodeParms);
+                        var bytes = Decode(NewLimit());
 
                         // Remove the filter and optional decode parameters.
                         _ownerDictionary.Elements.Remove(Keys.Filter);
@@ -2849,8 +2903,8 @@ namespace PdfSharp.Pdf
                 var filter = _ownerDictionary.Elements.GetValue(Keys.Filter);
                 if (filter != null)
                 {
-                    var decodeParms = _ownerDictionary.Elements.GetValue(Keys.DecodeParms);
-                    var bytes = Filtering.Decode(_value, filter, decodeParms);
+                    // Within the limit, as UnfilteredValue.
+                    var bytes = Decode(NewLimit());
                     if (bytes != null!)
                         content = PdfEncoders.RawEncoding.GetString(bytes, 0, bytes.Length);
                     else

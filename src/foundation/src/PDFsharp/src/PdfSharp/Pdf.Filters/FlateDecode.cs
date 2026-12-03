@@ -164,7 +164,8 @@ namespace PdfSharp.Pdf.Filters
             using var input = new MemoryStream(data, 2, data.Length - 2, false);
             using var zip = new DeflateStream(input, CompressionMode.Decompress);
             using var output = new MemoryStream();
-            var buffer = new byte[81920];
+            // Pieces of a power of two, so that the output grows through powers of two, as in Decode.
+            var buffer = new byte[64 * 1024];
             int read;
             while ((read = zip.Read(buffer, 0, buffer.Length)) > 0)
             {
@@ -173,7 +174,10 @@ namespace PdfSharp.Pdf.Filters
                     throw IO.Parser.LimitExceeded($"Flate data inflates to more than {limit.PerStage} bytes.");
                 output.Write(buffer, 0, read);
             }
-            return output.ToArray();
+            // The exact array, as Decode gives it: no copy when the data fills the buffer it grew to.
+            if (output.Capacity != output.Length)
+                output.Capacity = (int)output.Length;
+            return output.GetBuffer();
         }
 
         /// <summary>

@@ -33,12 +33,80 @@ namespace PdfSharp.Pdf.Advanced
         /// <summary>
         /// Initializes a new instance of this class using the elements of the specified dictionary.
         /// After this type transformation the specified dictionary is dead and cannot be used anymore.
+        /// The stream's decoded data comes from <see cref="DecodeToKeep"/>; null for data without a filter.
         /// </summary>
-        internal PdfContent(PdfDictionary dict) // HACK_OLD PdfContent
+        internal PdfContent(PdfDictionary dict, byte[]? decoded) // HACK_OLD PdfContent
             : base(dict)
         {
             // A PdfContent dictionary is always unfiltered.
-            Decode();
+            if (decoded != null && Stream is not null)
+            {
+                Stream.Value = decoded;
+                Elements.Remove(PdfStream.Keys.Filter);
+                Elements.SetInteger(PdfStream.Keys.Length, Stream.Length);
+            }
+        }
+
+        /// <summary>
+        /// The decoded data of content streams that the document is to keep decoded as PdfContent, for drawing on its
+        /// pages; null for a stream without a filter, and a stream listed twice is decoded once. Each stream decodes to at
+        /// most <see cref="PdfDocument.MaxDecodedStreamBytes"/>, all its filter stages together, and what the document
+        /// keeps decoded (every stage counted), these streams
+        /// included, to at most that, or 64 times the encoded size of what it keeps if that is more: a page's content
+        /// usually compresses by far less, a small stream that inflates to gigabytes by far more. The document is charged
+        /// only when every stream is decoded, so a refusal (<see cref="PdfReaderException"/>) leaves it as it was.
+        /// </summary>
+        internal static Dictionary<PdfDictionary, byte[]?> DecodeToKeep(PdfDocument document, IEnumerable<PdfDictionary> streams)
+        {
+            long limit = document.MaxDecodedStreamBytes;
+            long kept = document.KeptDecoded;
+            long encoded = document.KeptEncoded;
+            var result = new Dictionary<PdfDictionary, byte[]?>(SameObject.Instance);
+            foreach (var dict in streams)
+            {
+                if (result.ContainsKey(dict))
+                    continue;
+                if (dict.Stream is not { } stream || dict.Elements.GetValue(PdfStream.Keys.Filter) == null)
+                {
+                    result.Add(dict, null);
+                    continue;
+                }
+                // All filter stages of the stream together at most the limit, as for any operation.
+                long budget = Math.Max(limit, 64 * (encoded + stream.Length));
+                long left = Math.Max(0, Math.Min(limit, budget - kept));
+                var decodeLimit = new DecodeLimit(limit, left);
+                byte[] bytes;
+                try
+                {
+                    bytes = stream.Decode(decodeLimit);
+                }
+                // What the document keeps is to blame only when it left less than one operation may decode.
+                catch (PdfReaderException ex) when (Parser.IsLimitExceeded(ex) && decodeLimit.Spent > left && left < limit)
+                {
+                    throw stream.Refused($"the content streams the document keeps decoded would pass {budget} bytes, "
+                                         + $"the larger of {limit} and 64 times their encoded size.", ex);
+                }
+                result.Add(dict, bytes);
+                kept += decodeLimit.Spent;
+                encoded += stream.Length;
+            }
+            document.KeptDecoded = kept;
+            document.KeptEncoded = encoded;
+            return result;
+        }
+
+        /// <summary>
+        /// Compares objects by reference.
+        /// </summary>
+        sealed class SameObject : IEqualityComparer<PdfDictionary>
+        {
+            internal static readonly SameObject Instance = new();
+
+            public bool Equals(PdfDictionary? x, PdfDictionary? y) => ReferenceEquals(x, y);
+
+            // Any hash that stays the same for one object fits comparison by reference. (RuntimeHelpers is hidden by a
+            // polyfill of the same name in the netstandard2.0 build.)
+            public int GetHashCode(PdfDictionary obj) => obj.GetHashCode();
         }
 
         /// <summary>
@@ -56,28 +124,6 @@ namespace PdfSharp.Pdf.Advanced
                         byte[] bytes = Filtering.FlateDecode.Encode(Stream.Value, Document.Options.FlateEncodeMode);
                         Stream.Value = bytes;
                         Elements.SetName(PdfStream.Keys.Filter, "/FlateDecode");
-                        Elements.SetInteger(PdfStream.Keys.Length, Stream.Length);
-                    }
-                }
-            }
-        }
-
-        /// <summary>
-        /// Unfilters the stream.
-        /// </summary>
-        void Decode()
-        {
-            if (Stream is not null)
-            {
-                var filter = Elements.GetValue(PdfStream.Keys.Filter);
-                if (filter != null)
-                {
-                    var decodeParams = Elements.GetValue(PdfStream.Keys.DecodeParms);
-                    var bytes = Filtering.Decode(Stream.Value, filter, decodeParams);
-                    if (bytes != null!)
-                    {
-                        Stream.Value = bytes;
-                        Elements.Remove(PdfStream.Keys.Filter);
                         Elements.SetInteger(PdfStream.Keys.Length, Stream.Length);
                     }
                 }

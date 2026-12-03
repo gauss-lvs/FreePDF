@@ -982,9 +982,11 @@ namespace PdfSharp.Pdf.IO
         /// </summary>
         internal const string LimitExceededKey = "FreePDF.LimitExceeded";
 
-        internal static PdfReaderException LimitExceeded(string message)
+        internal static PdfReaderException LimitExceeded(string message, Exception? innerException = null)
         {
-            var exception = new PdfReaderException(message);
+            var exception = innerException == null
+                ? new PdfReaderException(message)
+                : new PdfReaderException(message, innerException);
             exception.Data[LimitExceededKey] = true;
             return exception;
         }

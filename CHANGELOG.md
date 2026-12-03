@@ -1,5 +1,32 @@
 # FreePDF changelog
 
+## Unreleased
+
+- New `PdfReaderOptions.MaxDecodedStreamBytes` (default 256 MiB): the most one operation decodes from a
+  document's streams. It holds for a stream's `UnfilteredValue`, `TryUncompress`, `TryUnfilter` and
+  `ToString`, for page content when `XGraphics.FromPdfPage` draws on a page and when `ContentReader` or
+  `XPdfForm` reads one, for attachments, and for the document security store when validation data is added.
+  Every filter stage counts, and a stream that a page lists four times counts four times. Page content that a
+  document keeps decoded for drawing may total the limit, or 64 times its encoded size if that is more. Beyond
+  that a `PdfReaderException` names the stream and the limit, and the document is left as it was. These streams
+  had no limit: under a 1 GiB heap limit, a file of 757 bytes whose content inflates to 1.8 GiB made
+  `XGraphics.FromPdfPage` and `ContentReader.ReadContent` throw OutOfMemoryException; both now refuse it after
+  518 MiB. A page that lists a stream of 64 MiB four times allocated 1,024 MiB for `ContentReader`; it is now
+  refused after 512 MiB. Text extraction, the accessibility scan and XMP metadata keep their own limits.
+- New `PdfDocument.MaxDecodedStreamBytes`: the limit of a document, which an opened document takes from its
+  reader options. A new document has the default; set it there to change the limit for pages imported into it.
+- New `XPdfForm.FromFile(string, PdfReaderOptions?)` and `XPdfForm.FromStream(Stream, PdfReaderOptions?)`: the
+  form opens its file with these options, for example a higher `MaxDecodedStreamBytes`.
+- `ContentReader` and `XPdfForm` read a page's content without changing the page: its streams are no longer
+  decoded in place, and the joined content is no longer added to the document, where it stayed for each read.
+  For a page whose content inflates to 64 MiB they allocate 192 MiB (256 MiB before).
+- `XGraphicsPdfPageOptions.Replace` does not decode the content it replaces. It allocated 128 MiB for a page
+  whose content inflates to 64 MiB; now it allocates nothing for it.
+- Decoding ASCIIHex data leaves the stream's own bytes as they are. The filter removed white space by moving
+  the bytes of the stream itself, so the stream changed while its `/Length` did not.
+- Data in ASCIIHex, ASCII85 or DCT that counts against a limit is judged by exactly what it decodes to: white
+  space is not counted, and DCT data passes through the filter as it is.
+
 ## 7.18.1
 
 - Opening an encrypted file whose `EncryptMetadata` is false decodes its metadata streams, to see whether they are

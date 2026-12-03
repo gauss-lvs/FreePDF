@@ -117,6 +117,8 @@ namespace PdfSharp.Pdf.Filters
 
         public long PerStage => perStage;
 
+        public long Total => left;
+
         public long Available => Math.Min(perStage, left - Spent);
 
         public void Charge(long bytes)
@@ -372,7 +374,7 @@ namespace PdfSharp.Pdf.Filters
             else
             {
                 if (MostDecoded(filter, data) > limit.Available)
-                    throw IO.Parser.LimitExceeded($"Filtered data may decode to more than {limit.Available} bytes.");
+                    throw IO.Parser.LimitExceeded($"Filtered data decodes to {MostDecoded(filter, data)} bytes, more than the {limit.Available} bytes left of the limit of {limit.Total} bytes.");
                 decoded = filter.Decode(data, new FilterParms(parms));
                 limit.Charge(decoded.Length);
                 return decoded;
@@ -380,19 +382,46 @@ namespace PdfSharp.Pdf.Filters
             return parms != null ? StreamDecoder.Decode(decoded, parms) : decoded;
         }
 
-        // The most bytes a filter other than Flate and LZW can give for the data.
+        // The most bytes a filter other than Flate and LZW can give for the data, counted as the filter reads it.
         static long MostDecoded(Filter filter, byte[] data)
         {
-            // Two digits for a byte, and a last digit alone for one.
+            // Two digits for a byte, and a last digit alone for one; white space is skipped, and a last '>' ends the data.
             if (filter is AsciiHexDecode)
-                return data.Length / 2L + 1;
+            {
+                long digits = 0;
+                byte last = 0;
+                foreach (var value in data)
+                {
+                    if (!Filter.IsWhiteSpace(value))
+                    {
+                        digits++;
+                        last = value;
+                    }
+                }
+                if (last == (byte)'>')
+                    digits--;
+                return (digits + 1) / 2;
+            }
 
-            // Five characters for four bytes, a last group for up to four, and a 'z' for four alone.
+            // Four bytes for a 'z' and for five digits, and one less than its digits for a last shorter group; white space
+            // and other characters are skipped, a leading "<~" too, and '~' ends the data.
             if (filter is Ascii85Decode)
             {
-                long zeros = data.Count(value => value == (byte)'z');
-                return 4 * zeros + (data.Length - zeros) / 5 * 4 + 4;
+                long zeros = 0, digits = 0;
+                int start = data.Length >= 2 && data[0] == (byte)'<' && data[1] == (byte)'~' ? 2 : 0;
+                for (int i = start; i < data.Length && data[i] != (byte)'~'; i++)
+                {
+                    if (data[i] == (byte)'z')
+                        zeros++;
+                    else if (data[i] is >= (byte)'!' and <= (byte)'u')
+                        digits++;
+                }
+                return 4 * zeros + digits / 5 * 4 + Math.Max(0, digits % 5 - 1);
             }
+
+            // DCT is passed on as it is.
+            if (filter is NoOpFiler)
+                return data.Length;
 
             return 4L * data.Length;
         }

@@ -22,9 +22,8 @@ namespace PdfSharp.Pdf.Content
         public CParser(PdfPage page)
         {
             _page = page;
-            PdfContent content = page.Contents.CreateSingleContent();
-            var bytes = content?.Stream?.Value ?? NRT.ThrowOnNull<byte[]>();
-            _lexer = new CLexer(bytes);
+            // Read without changing the page or adding to the document (FreePDF).
+            _lexer = new CLexer(page.JoinedContent());
         }
 
         /// <summary>
