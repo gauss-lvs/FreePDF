@@ -334,8 +334,9 @@ not .notdef. 7.18.0 draws form field values that the form's own font cannot
 write, such as Polish, Greek or Cyrillic text, with an embedded font. 7.18.1
 limits what opening a file decodes and corrects the LZW decoder. 7.19.0
 limits every decode and makes the signature check read a signed file as
-viewers do.
-See the release notes for [7.19.0](docs/releases/7.19.0.md), [7.18.1](docs/releases/7.18.1.md), [7.18.0](docs/releases/7.18.0.md), [7.17.0](docs/releases/7.17.0.md), [7.16.0](docs/releases/7.16.0.md), [7.15.0](docs/releases/7.15.0.md), [7.14.1](docs/releases/7.14.1.md), [7.14.0](docs/releases/7.14.0.md), [7.13.0](docs/releases/7.13.0.md),
+viewers do. 7.19.1 keeps a page's box and the document's bookmarks when a
+crafted file gives them a second role, and signs forms with odd flags.
+See the release notes for [7.19.1](docs/releases/7.19.1.md), [7.19.0](docs/releases/7.19.0.md), [7.18.1](docs/releases/7.18.1.md), [7.18.0](docs/releases/7.18.0.md), [7.17.0](docs/releases/7.17.0.md), [7.16.0](docs/releases/7.16.0.md), [7.15.0](docs/releases/7.15.0.md), [7.14.1](docs/releases/7.14.1.md), [7.14.0](docs/releases/7.14.0.md), [7.13.0](docs/releases/7.13.0.md),
 [7.12.0](docs/releases/7.12.0.md), [7.11.0](docs/releases/7.11.0.md), [7.10.2](docs/releases/7.10.2.md), [7.10.1](docs/releases/7.10.1.md), [7.10.0](docs/releases/7.10.0.md), [7.9.0](docs/releases/7.9.0.md), [7.8.0](docs/releases/7.8.0.md), [7.7.0](docs/releases/7.7.0.md), [7.6.1](docs/releases/7.6.1.md), [7.6.0](docs/releases/7.6.0.md), [7.5.2](docs/releases/7.5.2.md), [7.5.1](docs/releases/7.5.1.md), [7.5.0](docs/releases/7.5.0.md), [7.4.1](docs/releases/7.4.1.md), [7.4.0](docs/releases/7.4.0.md), [7.3.0](docs/releases/7.3.0.md), [7.2.0](docs/releases/7.2.0.md), [7.1.1](docs/releases/7.1.1.md), [7.1.0](docs/releases/7.1.0.md),
 [7.0.1](docs/releases/7.0.1.md) and [7.0.0](docs/releases/7.0.0.md), the
 [changelog](CHANGELOG.md) and

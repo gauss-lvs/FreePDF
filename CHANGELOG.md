@@ -1,6 +1,6 @@
 # FreePDF changelog
 
-## Unreleased
+## 7.19.1
 
 - Opening a page whose `/Annots` array is an object of its own and holds numbers, names or strings no longer
   changes that array. Opening dropped those entries from the array itself, and a save or a signature wrote it
