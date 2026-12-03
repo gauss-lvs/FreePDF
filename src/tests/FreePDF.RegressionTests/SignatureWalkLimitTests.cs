@@ -169,6 +169,56 @@ public class SignatureWalkLimitTests
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"The check took {watch.Elapsed}.");
     }
 
+    // A /Lock whose /Fields lists one string object of 500,000 characters 20,000 times. Each listing hashed the whole
+    // string again while the file was opened: 10 billion characters for a file of 640 KB. A name longer than any field
+    // name can be is left out, and an object listed again is taken once.
+    [Fact]
+    public async Task A_lock_that_lists_one_long_name_many_times_is_judged_quickly()
+    {
+        using var certificate = SelfSigned();
+        var signed = SignExisting(ALockListingOneLongName(20_000, 500_000), certificate, "approval");
+        var updated = AppendInformationUpdate(signed, "Later");
+
+        var watch = Stopwatch.StartNew();
+        var result = Assert.Single(await PdfSignatureVerifier.VerifyAsync(updated, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] }));
+
+        Assert.True(result.Status == PdfSignatureStatus.Valid, string.Join("; ", result.Reasons));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"The check took {watch.Elapsed}.");
+    }
+
+    // Signing the field "approval" whose /Lock lists object 5, a string of 100,000 characters, 2,000 times. The signer
+    // copied each listing as a string into the signature's FieldMDP reference: 200 MB for a file of 112 KB (from 7.6.0).
+    // A name listed by reference stays a reference.
+    [Fact]
+    public void Signing_a_field_whose_lock_lists_one_long_name_many_times_keeps_the_references()
+    {
+        using var certificate = SelfSigned();
+        var pdf = ALockListingOneLongName(2_000, 100_000);
+
+        var signed = SignExisting(pdf, certificate, "approval");
+
+        Assert.True(signed.Length < pdf.Length + 100_000, $"The signed file has {signed.Length:N0} bytes.");
+        var verified = Assert.Single(PdfSignatureVerifier.VerifyAsync(signed, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] }).GetAwaiter().GetResult());
+        Assert.True(verified.Status == PdfSignatureStatus.Valid, string.Join("; ", verified.Reasons));
+    }
+
+    // A text field "f", and the empty signature field "approval" whose /Lock includes object 5, a string of `length`
+    // characters, `listed` times.
+    static byte[] ALockListingOneLongName(int listed, int length)
+    {
+        var objects = new List<string>
+        {
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 6 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (approval) /Rect [36 36 196 76] /P 3 0 R " +
+                $"/Lock << /Type /SigFieldLock /Action /Include /Fields [{string.Join(" ", Enumerable.Repeat("5 0 R", listed))}] >> >>",
+            $"({new string('n', length)})",
+            "<< /FT /Tx /T (f) /V (x) >>",
+        };
+        return TestPdf.Create(objects.ToArray());
+    }
+
     // The empty signature field "approval" whose /Lock locks every field; `pages` pages below one page-tree node whose
     // direct /Resources has a /Font map of `fonts` fonts.
     static byte[] PagesInheritingLargeResources(int pages, int fonts)

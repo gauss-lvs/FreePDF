@@ -185,6 +185,14 @@ namespace PdfSharp.Pdf.IO
             var secondInteger = Integer(second);
             if (firstInteger != null && secondInteger != null)
                 return firstInteger == secondInteger;
+            // An integer and a real are the same only when the real is that integer exactly: as a double, an integer
+            // above 2^53 rounds to a neighbour.
+            if (firstInteger != null || secondInteger != null)
+            {
+                var integer = (firstInteger ?? secondInteger)!.Value;
+                return Real(firstInteger != null ? second : first) is { } real && real == Math.Floor(real)
+                       && real >= -9.2233720368547758E18 && real < 9.2233720368547758E18 && (long)real == integer;
+            }
             return Real(first) is { } firstReal && Real(second) is { } secondReal && firstReal.Equals(secondReal);
 
             static long? Integer(PdfItem item) => item switch

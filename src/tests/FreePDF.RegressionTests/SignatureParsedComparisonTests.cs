@@ -118,6 +118,43 @@ public class SignatureParsedComparisonTests
         Assert.Contains(result.Reasons, reason => reason.Contains("object 5", StringComparison.Ordinal));
     }
 
+    // An integer above 2^53 and a real: as doubles both are 9007199254740992, but the values differ.
+    [Fact]
+    public async Task A_change_from_a_large_integer_to_a_nearby_real_is_seen()
+    {
+        var page = TextPage.ToArray();
+        page[4] = page[4].Replace("/Type /Font ", "/Type /Font /PrivateCounter 9007199254740993 ");
+
+        var result = await Verify(page, pdf => Update(pdf, [(5, 0, page[4].Replace("9007199254740993", "9007199254740992.0"))]));
+
+        Assert.NotEqual(PdfSignatureStatus.Valid, result.Status);
+        Assert.Contains(result.Reasons, reason => reason.Contains("object 5", StringComparison.Ordinal));
+    }
+
+    // Object 7 is check box A's appearance dictionary and also check box B's dictionary of normal states; B shows its
+    // state /Yes, object 9. An update to that appearance is filling in the form.
+    [Fact]
+    public async Task An_update_to_a_state_of_a_dictionary_that_is_also_another_widgets_appearance_dictionary_is_valid()
+    {
+        static string Square(string fill) => Stream("/Type /XObject /Subtype /Form /BBox [0 0 10 10] ", $"{fill} g 0 0 10 10 re f");
+        string[] form =
+        [
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Annots [5 0 R 6 0 R] >>",
+            Stream("", ""),
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /T (a) /Rect [100 100 110 110] /P 3 0 R /AP 7 0 R >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /T (b) /Rect [200 100 210 110] /P 3 0 R /AS /Yes /AP << /N 7 0 R >> >>",
+            "<< /N 8 0 R /Yes 9 0 R >>",
+            Square("0"),
+            Square("0.5"),
+        ];
+
+        var result = await Verify(form, pdf => Update(pdf, [(9, 0, Square("1"))]));
+
+        Assert.True(result.Status == PdfSignatureStatus.Valid, string.Join("; ", result.Reasons));
+    }
+
     // The same values written another way are the same: a real for an integer, a hex string for a literal one, the keys
     // of a dictionary in another order.
     [Fact]

@@ -401,7 +401,14 @@ namespace PdfSharp.Pdf.Signatures
                 var fields = new PdfArray(Document);
                 var lockedFields = fieldLock.Elements.GetArray("/Fields");
                 for (var index = 0; index < (lockedFields?.Elements.Count ?? 0); index++)
-                    fields.Elements.Add(new PdfString(lockedFields!.Elements.GetString(index)));
+                {
+                    // A name the lock lists by reference stays a reference: copied, one long name that the lock lists
+                    // many times would be written out once for each listing (FreePDF).
+                    if (lockedFields!.Elements[index] is PdfReference { Value: PdfStringObject } listed)
+                        fields.Elements.Add(listed);
+                    else
+                        fields.Elements.Add(new PdfString(lockedFields.Elements.GetString(index)));
+                }
                 parameters.Elements["/Fields"] = fields;
             }
             // PDF 2.0 lets a lock carry a document permission; pyHanko and Acrobat repeat it here.
