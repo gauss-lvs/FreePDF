@@ -43,14 +43,18 @@
   file has them, not as text: `<FEFF0000FF00>` and `<FFFE000000FF>` read as the same UTF-16 text, but as an image's
   colour table one is green and the other blue. A number is compared by its value, not as FreePDF writes it with
   seven decimals: a form's /Matrix changed from 0.00000001 to 0.00000004 passed. Values written another way stay the
-  same: a real for an equal integer, a hex string for a literal one, the keys of a dictionary in another order. 7.10.1
-  to 7.18.1 reported these changes as Valid.
+  same: a real that is exactly an equal integer, a hex string for a literal one, the keys of a dictionary in another
+  order. 7.10.1 to 7.18.1 reported these changes as Valid.
 - Check boxes and radio buttons that share one dictionary of appearance states: the reader types that dictionary
   once when it opens the file, not once for each widget. 4,000 widgets sharing 50,000 states (1.4 MB) took 11 seconds
   to open in 7.18.1, and every 7.x release was affected; they take 0.3 seconds now. The signature check also lists
   such a dictionary once (81 seconds to check in 7.18.1, 1.7 now), and looks up the names a /Lock or FieldMDP
   transform lists instead of comparing each field with each name (30,000 fields and 30,000 names: 15 seconds in
-  7.18.1, 2.5 now).
+  7.18.1, 2.5 now). A name that such a list gives as a string object is taken once however often the list names it,
+  and a name longer than a field's name can be (4,096 characters) is left out: it locks nothing.
+- Signing a field whose /Lock lists a name as a string object keeps that reference in the signature's FieldMDP
+  reference. The signer copied each listing as a string: a file of 112 KB whose lock lists one string of 100,000
+  characters 2,000 times was signed into 200 MB (from 7.6.0), and more listings ran out of memory.
 - The changes are judged in the order of their object numbers. When an update makes several, the reason may name
   another part of the same change: for example the page's /Annots instead of the form's /Fields for a new field.
 - What the fields a signature locks, or the visible empty signature widgets, draw in common (a font, its widths, a
