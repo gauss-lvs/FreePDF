@@ -127,6 +127,11 @@ namespace PdfSharp.Pdf.Filters
             // a LF. So take that into account.
             bool tilde = false;
 
+            // Characters outside the alphabet, skipped and logged once with their count: a log call per character
+            // costs a hostile stream one call per byte.
+            int illegalCount = 0;
+            char firstIllegal = '\0';
+
             // Analyse, validate, and clean up input data.
             int idx;
             int idxSrc = 0;
@@ -183,9 +188,15 @@ namespace PdfSharp.Pdf.Filters
                 }
                 else
                 {
-                    // Ignore unknown character, but log an error.
-                    PdfSharpLogHost.PdfReadingLogger.LogError("Illegal char in ASCII85 string: '{ch}'.", ch);
+                    if (illegalCount++ == 0)
+                        firstIllegal = ch;
                 }
+            }
+
+            if (illegalCount > 0)
+            {
+                PdfSharpLogHost.PdfReadingLogger.LogError("{count} illegal characters in ASCII85 string skipped, the first '{ch}'.",
+                    illegalCount, firstIllegal);
             }
 
             // Loop not ended with break?

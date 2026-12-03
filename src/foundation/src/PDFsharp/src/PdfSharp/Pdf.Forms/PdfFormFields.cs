@@ -264,43 +264,21 @@ namespace PdfSharp.Pdf.Forms
                         foreach (var key in keys)
                         {
                             var xo = streamOrDict.Elements.GetDictionary(key);
-                            if (xo is PdfFormXObject)
-                                continue;
-
-                            if (xo != null)
-                            {
-                                Debug.Assert(xo.IsIndirect);
-#if true
-                                var xo2 = streamOrDict.Elements.GetDictionary(key, VCF.None, typeof(PdfFormXObject));
-#else
-                        TransformToXObject(xo);
-#endif
-                                Debug.Assert(xo.IsDead);
-                            }
-                            else
-                            {
-                                Debug.Assert(false);
-                            }
+                            if (IsUntypedStream(xo))
+                                streamOrDict.Elements.GetDictionary(key, VCF.None, typeof(PdfFormXObject));
                         }
                     }
-                    else
+                    else if (IsUntypedStream(streamOrDict))
                     {
                         Debug.Assert(streamOrDict.IsIndirect);
-                        TransformToXObject(streamOrDict);
+                        streamOrDict.Elements.CreateContainer(typeof(PdfFormXObject), streamOrDict, true);
                     }
 
-                    void TransformToXObject(PdfDictionary dict)
-                    {
-                        if (dict is PdfFormXObject alreadyFormXObject)
-                        {
-                            _ = typeof(int);
-                        }
-                        else
-                        {
-                            dict.Elements.CreateContainer(typeof(PdfFormXObject), dict, true);
-                            Debug.Assert(dict.IsDead);
-                        }
-                    }
+                    // An appearance is a stream (ISO 32000-1 12.5.5). Anything else under /AP, and an object that
+                    // already has a type (a bookmark, the outline, a page, a form XObject), is left as it is: typing it
+                    // as a form XObject would replace that object.
+                    static bool IsUntypedStream(PdfDictionary? dict)
+                        => dict is { Stream: not null } && dict.GetType() == typeof(PdfDictionary);
                 }
             }
         }

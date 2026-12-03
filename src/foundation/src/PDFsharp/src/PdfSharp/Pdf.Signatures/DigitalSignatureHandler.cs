@@ -313,16 +313,15 @@ namespace PdfSharp.Pdf.Signatures
         }
 
         // SignaturesExist and AppendOnly (ISO 32000-1 Table 219).
+        // A value that is not a number (null, a string, a name) counts as no flags; the other flags a number has stay.
         static void SetSignatureFlags(PdfForm acroForm)
         {
-            if (!acroForm.Elements.ContainsKey(PdfForm.Keys.SigFlags))
-                acroForm.Elements.Add(PdfForm.Keys.SigFlags, new PdfInteger(3, true));
-            else
-            {
-                var sigFlagVersion = acroForm.Elements.GetInteger(PdfForm.Keys.SigFlags);
-                if (sigFlagVersion < 3)
-                    acroForm.Elements.SetIntegerFlag(PdfForm.Keys.SigFlags, 3);
-            }
+            var value = acroForm.Elements[PdfForm.Keys.SigFlags];
+            if (value is PdfReference reference)
+                value = reference.Value;
+            int flags = value is PdfInteger integer ? integer.Value : 0;
+            if ((flags & 3) != 3)
+                acroForm.Elements.SetIntegerFlag(PdfForm.Keys.SigFlags, flags | 3);
         }
 
         /// <summary>

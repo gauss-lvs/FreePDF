@@ -11,6 +11,7 @@ using Xunit;
 
 namespace FreePDF.RegressionTests;
 
+[Collection(GlobalLogHostCollection.Name)]
 public class MigraDocLayoutCrashTests
 {
     static Document NewDocument()

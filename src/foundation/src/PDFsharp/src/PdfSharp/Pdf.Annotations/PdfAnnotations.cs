@@ -190,6 +190,22 @@ namespace PdfSharp.Pdf.Annotations
                 var annots = page.Elements.GetArray(PdfPage.Keys.Annots);
                 if (annots == null)
                     return;
+
+                // An array of its own that holds numbers, names or strings may have another role as well, for example
+                // the page's /MediaBox: dropping them from the array itself would change that role too, and saving
+                // would write it so. The page gets a new array with only the annotations; the file's array stays.
+                if (annots.IsIndirect && HoldsOtherValues(annots))
+                {
+                    var own = new PdfArray(page.Owner);
+                    foreach (var item in annots.Elements)
+                    {
+                        if (Resolve(item) is PdfDictionary)
+                            own.Elements.Add(Copy(item, page.Owner));
+                    }
+                    page.Elements[PdfPage.Keys.Annots] = own;
+                    annots = own;
+                }
+
                 for (int idx = 0; idx < annots.Elements.Count; idx++)
                 {
                     var annot = annots.Elements.GetDictionary(idx);
@@ -213,6 +229,36 @@ namespace PdfSharp.Pdf.Annotations
                     // the array slot, which would otherwise keep the dictionary the transformation retired.
                     if (!annot.IsIndirect)
                         annots.Elements[idx] = annotation;
+                }
+            }
+
+            // Entries other than annotations and null (a deleted annotation, a missing object).
+            static bool HoldsOtherValues(PdfArray array)
+                => array.Elements.Any(item => Resolve(item) is not (null or PdfNull or PdfNullObject or PdfDictionary));
+
+            static PdfItem? Resolve(PdfItem? item) => item is PdfReference reference ? reference.Value : item;
+
+            // A direct dictionary or array belongs to one container, so it is copied; references and other values are
+            // shared.
+            static PdfItem Copy(PdfItem item, PdfDocument document)
+            {
+                switch (item)
+                {
+                    case PdfDictionary { Reference: null } dictionary:
+                        var dictionaryCopy = new PdfDictionary(document);
+                        foreach (var key in dictionary.Elements.Keys)
+                        {
+                            if (dictionary.Elements[key] is { } value)
+                                dictionaryCopy.Elements[key] = Copy(value, document);
+                        }
+                        return dictionaryCopy;
+                    case PdfArray { Reference: null } array:
+                        var arrayCopy = new PdfArray(document);
+                        foreach (var element in array.Elements)
+                            arrayCopy.Elements.Add(Copy(element, document));
+                        return arrayCopy;
+                    default:
+                        return item;
                 }
             }
         }
