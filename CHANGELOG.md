@@ -11,7 +11,7 @@
   that a `PdfReaderException` names the stream and the limit, and the document is left as it was. These streams
   had no limit: under a 1 GiB heap limit, a file of 757 bytes whose content inflates to 1.8 GiB made
   `XGraphics.FromPdfPage` and `ContentReader.ReadContent` throw OutOfMemoryException; both now refuse it after
-  518 MiB. A page that lists a stream of 64 MiB four times allocated 1,023 MiB for `ContentReader`; it is now
+  518 MiB. A page that lists a stream of 64 MiB four times allocated 1,024 MiB for `ContentReader`; it is now
   refused after 512 MiB. A new document has the default limit, also for pages imported into it. Text extraction,
   the accessibility scan and XMP metadata keep their own limits.
 - `ContentReader` and `XPdfForm` read a page's content without changing the page: its streams are no longer

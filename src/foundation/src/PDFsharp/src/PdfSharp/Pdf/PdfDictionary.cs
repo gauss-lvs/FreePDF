@@ -2744,20 +2744,24 @@ namespace PdfSharp.Pdf
 
             /// <summary>
             /// The stream's data with its filters applied within the limit, which every filter stage's output is charged
-            /// to; data without a filter is returned as it is, and charged for its length if chargePlain is set. Beyond
-            /// the limit a <see cref="PdfReaderException"/> that names the stream is thrown (a limit refusal).
+            /// to; data that no filter changes (no filter, /Crypt, or filters that do not apply) is returned as it is, and
+            /// charged for its length if chargePlain is set. Beyond the limit a <see cref="PdfReaderException"/> that
+            /// names the stream is thrown (a limit refusal).
             /// </summary>
             internal byte[] Decode(DecodeLimit limit, bool chargePlain = false)
             {
                 var value = _value ?? [];
                 try
                 {
+                    long spent = limit.Spent;
                     var filter = _ownerDictionary.Elements.GetValue(Keys.Filter);
-                    if (filter != null)
-                        return Filtering.Decode(value, filter, _ownerDictionary.Elements.GetValue(Keys.DecodeParms), limit);
-                    if (chargePlain)
-                        limit.Charge(value.Length);
-                    return value;
+                    var result = filter != null
+                        ? Filtering.Decode(value, filter, _ownerDictionary.Elements.GetValue(Keys.DecodeParms), limit)
+                        : value;
+                    // Every stage that gives new data charges it, so nothing charged means the data came back as it is.
+                    if (chargePlain && limit.Spent == spent)
+                        limit.Charge(result.Length);
+                    return result;
                 }
                 catch (PdfReaderException ex) when (Parser.IsLimitExceeded(ex))
                 {

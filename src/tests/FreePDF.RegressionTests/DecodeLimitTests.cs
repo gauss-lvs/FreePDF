@@ -206,6 +206,24 @@ public class DecodeLimitTests
         Assert.Equal(data, stream.Stream!.Value);
     }
 
+    // Data that filters pass on as it is (/Crypt, or filters and parameters that do not match) counts when it is joined,
+    // as data without a filter does: a page that lists it three times counts it three times (Codex review of c774d51).
+    [Theory]
+    [InlineData("/Filter /Crypt /DecodeParms << /Name /Identity >>", 11, false)]
+    [InlineData("/Filter /Crypt /DecodeParms << /Name /Identity >>", 12, true)]
+    [InlineData("/Filter [/FlateDecode /FlateDecode] /DecodeParms [null]", 11, false)]
+    [InlineData("/Filter [/FlateDecode /FlateDecode] /DecodeParms [null]", 12, true)]
+    public void Data_that_filters_pass_on_counts_each_time_it_is_joined(string filter, long limit, bool read)
+    {
+        var data = Encoding.ASCII.GetBytes("q Q\n");
+        using var document = Open(PageFile(data, "[4 0 R 4 0 R 4 0 R]", filter), PdfDocumentOpenMode.Import, limit);
+
+        if (read)
+            Assert.Equal(6, ContentReader.ReadContent(document.Pages[0]).Count);
+        else
+            AssertRefused(Assert.Throws<PdfReaderException>(() => ContentReader.ReadContent(document.Pages[0])), "4 0", limit);
+    }
+
     // The ASCIIHex filter dropped white space by moving the bytes of the stream itself (Codex review of 4a8aa2e).
     [Fact]
     public void Decoding_ASCIIHex_data_leaves_the_stream_s_bytes_as_they_are()
