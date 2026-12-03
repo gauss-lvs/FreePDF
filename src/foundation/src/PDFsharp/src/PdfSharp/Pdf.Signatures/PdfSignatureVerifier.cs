@@ -42,8 +42,11 @@ namespace PdfSharp.Pdf.Signatures
             if (file == null)
                 throw new ArgumentNullException(nameof(file));
             options ??= new PdfSignatureVerificationOptions();
-            using var document = Open(file, file.Length, options.Password);
-            var context = new Context(file, document, options, cancellationToken);
+            // The file and each earlier revision read on its own decode the same streams again: all of them together may
+            // decode four times what one opening may.
+            var budget = new Parser.SharedBudget(OpeningsPerVerification * Parser.StructuralBudget(file.Length));
+            using var document = Open(file, file.Length, options.Password, budget);
+            var context = new Context(file, document, options, budget, cancellationToken);
             try
             {
                 return await VerifyAllAsync(context, cancellationToken).ConfigureAwait(false);
@@ -133,17 +136,20 @@ namespace PdfSharp.Pdf.Signatures
             return results;
         }
 
+        const int OpeningsPerVerification = 4;
+
         // A file, or its first bytes, opened for reading only, with its objects as parsed, on which later changes are
         // compared. Append mode, which reads the file as an update would leave it; Import mode for a file Append mode does
-        // not take (the check of later changes then gives no answer).
-        static PdfDocument Open(byte[] file, int length, string? password, bool keepParsedObjects = true)
+        // not take (the check of later changes then gives no answer), unless a limit refused it, which Import mode would
+        // only reach again.
+        static PdfDocument Open(byte[] file, int length, string? password, Parser.SharedBudget budget, bool keepParsedObjects = true)
         {
-            var options = new PdfReaderOptions { KeepParsedObjects = keepParsedObjects };
+            var options = new PdfReaderOptions { KeepParsedObjects = keepParsedObjects, SharedOpeningBudget = budget };
             try
             {
                 return PdfReader.Open(new MemoryStream(file, 0, length, false), password, PdfDocumentOpenMode.Append, options);
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+            catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException && !Parser.IsLimitExceeded(ex))
             {
                 // Whatever keeps a file from opening in Append mode (which prepares it for saving), read it as it is: a
                 // revision that cannot be read hides the signatures in it.
@@ -153,10 +159,12 @@ namespace PdfSharp.Pdf.Signatures
 
         sealed class Context
         {
-            internal Context(byte[] file, PdfDocument document, PdfSignatureVerificationOptions options, CancellationToken cancellationToken)
+            internal Context(byte[] file, PdfDocument document, PdfSignatureVerificationOptions options, Parser.SharedBudget budget,
+                CancellationToken cancellationToken)
             {
                 File = file;
                 Document = document;
+                Budget = budget;
                 Options = options;
                 CancellationToken = cancellationToken;
                 ValidationTime = options.ValidationTime ?? DateTimeOffset.UtcNow;
@@ -171,6 +179,8 @@ namespace PdfSharp.Pdf.Signatures
 
             internal byte[] File { get; }
             internal PdfDocument Document { get; }
+            // What the file and its revisions read on their own may decode while they are opened, together.
+            internal Parser.SharedBudget Budget { get; }
             internal PdfSignatureVerificationOptions Options { get; }
             internal CancellationToken CancellationToken { get; }
             internal DateTimeOffset ValidationTime { get; }
@@ -192,7 +202,7 @@ namespace PdfSharp.Pdf.Signatures
                 {
                     if (!RevisionEnds.Contains(end))
                         throw new InvalidOperationException("The signed bytes do not end at the end of a revision.");
-                    revision = Open(File, end, Options.Password);
+                    revision = Open(File, end, Options.Password, Budget);
                     Keep(end, revision);
                 }
                 return revision;
@@ -440,7 +450,7 @@ namespace PdfSharp.Pdf.Signatures
                 return null;
             try
             {
-                using var revision = Open(context.File, stampEnd, context.Options.Password, keepParsedObjects: false);
+                using var revision = Open(context.File, stampEnd, context.Options.Password, context.Budget, keepParsedObjects: false);
                 return ReadDss(revision);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
@@ -1369,7 +1379,7 @@ namespace PdfSharp.Pdf.Signatures
                 try
                 {
                     // One revision at a time: kept only when a removed signature's dictionary lives in it.
-                    revision = Open(context.File, end, context.Options.Password);
+                    revision = Open(context.File, end, context.Options.Password, context.Budget);
                     foreach (var signature in Signatures(revision, limit))
                     {
                         if (known.Add(Key(signature)))

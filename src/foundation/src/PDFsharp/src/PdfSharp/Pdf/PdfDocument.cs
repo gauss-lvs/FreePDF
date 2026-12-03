@@ -751,6 +751,11 @@ namespace PdfSharp.Pdf
         internal long DecodedWhileOpening { get; set; }
 
         /// <summary>
+        /// What this opening shares with others (<see cref="PdfReaderOptions.SharedOpeningBudget"/>), or null.
+        /// </summary>
+        internal Parser.SharedBudget? SharedOpeningBudget { get; set; }
+
+        /// <summary>
         /// The most bytes one operation may decode from the document's streams (FreePDF), as
         /// <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> describes: the options' value for a document that was
         /// read, the default (256 MiB) for a new one. Set it on a new document to change the limit for the pages

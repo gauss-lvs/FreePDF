@@ -296,6 +296,7 @@ namespace PdfSharp.Pdf.IO
                 _document.State |= DocumentState.Imported;
                 _document.OpenMode = openMode;
                 _document.MaxDecodedStreamBytes = _options.MaxDecodedStreamBytes;
+                _document.SharedOpeningBudget = _options.SharedOpeningBudget;
 
                 try
                 {
