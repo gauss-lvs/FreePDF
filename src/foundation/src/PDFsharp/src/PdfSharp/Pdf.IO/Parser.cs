@@ -989,6 +989,14 @@ namespace PdfSharp.Pdf.IO
             return exception;
         }
 
+        /// <inheritdoc cref="LimitExceeded(string)"/>
+        internal static PdfReaderException LimitExceeded(string message, Exception innerException)
+        {
+            var exception = new PdfReaderException(message, innerException);
+            exception.Data[LimitExceededKey] = true;
+            return exception;
+        }
+
         /// <summary>The exception, or one it wraps, is a refusal from <see cref="LimitExceeded"/>.</summary>
         internal static bool IsLimitExceeded(Exception? exception)
         {

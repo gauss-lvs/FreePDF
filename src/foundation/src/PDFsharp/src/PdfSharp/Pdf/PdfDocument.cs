@@ -745,6 +745,21 @@ namespace PdfSharp.Pdf
         internal long DecodedWhileOpening { get; set; }
 
         /// <summary>
+        /// The most bytes one operation may decode from the document's streams: PdfReaderOptions.MaxDecodedStreamBytes
+        /// for a document that was read, the default for a new one.
+        /// </summary>
+        internal long MaxDecodedStreamBytes { get; set; } = PdfReaderOptions.DefaultMaxDecodedStreamBytes;
+
+        /// <summary>
+        /// The content streams the document keeps decoded (PdfContent): the bytes they decoded to, every filter stage
+        /// counted, and their encoded bytes.
+        /// </summary>
+        internal long KeptDecoded { get; set; }
+
+        /// <inheritdoc cref="KeptDecoded"/>
+        internal long KeptEncoded { get; set; }
+
+        /// <summary>
         /// Gets the full qualified file name if the document was read form a file, or an empty string otherwise.
         /// </summary>
         public string FullPath { get; internal set; } = "";

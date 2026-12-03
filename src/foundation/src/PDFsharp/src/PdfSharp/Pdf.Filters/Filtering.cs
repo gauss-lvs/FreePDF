@@ -394,6 +394,10 @@ namespace PdfSharp.Pdf.Filters
                 return 4 * zeros + (data.Length - zeros) / 5 * 4 + 4;
             }
 
+            // DCT is passed on as it is.
+            if (filter is NoOpFiler)
+                return data.Length;
+
             return 4L * data.Length;
         }
 
