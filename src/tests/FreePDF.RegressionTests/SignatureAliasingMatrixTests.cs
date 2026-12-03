@@ -327,11 +327,12 @@ public class SignatureAliasingMatrixTests
     // (A_kids_array_that_is_also_an_annots_array_keeps_the_page_order).
     static readonly HashSet<(string Slot, string Role)> NotBuildable = [("page tree /Kids", "the /Annots array")];
 
-    // Pairs that FreePDF's signer does not keep: signing rewrites the shared object, so the signed file no longer has the
-    // pair and the update shows nothing. A page's /Annots array loses what is not an annotation (here the box's numbers),
-    // and the catalog of a file whose bookmark is also a widget's appearance gets a new, empty /Outlines. These files
-    // are signed by hand instead, as another signer would sign them, with every object of the file left as it is.
-    static readonly HashSet<(string Slot, string Role)> SignedByHand = [("page /MediaBox", "the /Annots array"), ("bookmark", "widget /AP")];
+    // A pair that FreePDF's signer does not keep, so the update would show nothing about it: since 7.19.1 the signer
+    // gives a page whose /Annots array holds numbers (here the box's) a new array of its own and leaves the file's array
+    // as the box alone. This file is signed by hand instead, as another signer would sign it, with every object of the
+    // file left as it is. (Before 7.19.1 the signer wrote the box as [sig 0 R], and a bookmark that was also a widget's
+    // appearance cost the file its outline; that pair is signed by FreePDF again.)
+    static readonly HashSet<(string Slot, string Role)> SignedByHand = [("page /MediaBox", "the /Annots array")];
 
     // Cells where the signature stays Valid: none since 7.19.0, which judges the file as parsed. 7.10.1 to 7.18.1 listed
     // seven, with files that FreePDF signed: an array that is a page's /MediaBox and also its /Annots (under every level),

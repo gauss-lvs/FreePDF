@@ -707,8 +707,7 @@ namespace PdfSharp.Pdf
             }
             foreach (var (_, page) in _newPages)
                 PdfFormFields.AcroFieldPreparer.PrepareWidgets(page);
-            foreach (var (_, page) in _newPages)
-                PdfAnnotations.AnnotationPreparer.PreparePage(page);
+            PdfAnnotations.AnnotationPreparer.PreparePages(_newPages.Select(pair => pair.Page));
         }
 
         /// <summary>
