@@ -1213,6 +1213,8 @@ namespace PdfSharp.Pdf.Signatures
         static string? ChangedEmptySignatureWidget(PdfDocument document, PdfParsedObjects parsed, List<PdfObjectID> written, PdfObjectWalker walker)
         {
             var changed = new HashSet<PdfObjectID>(written);
+            // What the widgets draw, walked for one widget and found unchanged, is not walked again for another.
+            var unchanged = new HashSet<PdfObjectID>();
             for (int index = 0; index < document.PageCount; index++)
             {
                 walker.Step();
@@ -1227,7 +1229,7 @@ namespace PdfSharp.Pdf.Signatures
                     walker.Step();
                     if (Resolve(item) is not PdfDictionary widget || !IsVisibleEmptySignatureWidget(widget, walker))
                         continue;
-                    if (DependsOnChanged(item, widget, changed, walker))
+                    if (DependsOnChanged(item, widget, changed, unchanged, walker))
                         return $"adding or changing a visible signature field without a signature on page {index + 1}";
                 }
             }
@@ -1265,8 +1267,10 @@ namespace PdfSharp.Pdf.Signatures
             return null;
         }
 
-        // The widget, its parents and everything its /AP and /MK refer to: one of them changed.
-        static bool DependsOnChanged(PdfItem widgetItem, PdfDictionary widget, HashSet<PdfObjectID> changed, PdfObjectWalker walker)
+        // The widget, its parents and everything its /AP and /MK refer to: one of them changed. `unchanged` holds what the
+        // walks for other widgets took: each found nothing changed, to the end, so it is not walked again.
+        static bool DependsOnChanged(PdfItem widgetItem, PdfDictionary widget, HashSet<PdfObjectID> changed, HashSet<PdfObjectID> unchanged,
+            PdfObjectWalker walker)
         {
             // The widget and its parents changed themselves (a parent's entries are inherited values): as many parents as
             // a field tree may have (PdfFormField.MaxAncestors), each once, a /Parent that leads back ending the chain.
@@ -1292,8 +1296,7 @@ namespace PdfSharp.Pdf.Signatures
             }
             // What the widget draws (/AP, /MK) is followed to the end, whatever it reaches and whatever its entries are
             // called: a parent field, a page or the catalog may serve as resources.
-            var seen = new HashSet<PdfObjectID>();
-            return walker.Walk([widget.Elements["/AP"], widget.Elements["/MK"]], reference => seen.Add(reference.ObjectID),
+            return walker.Walk([widget.Elements["/AP"], widget.Elements["/MK"]], reference => unchanged.Add(reference.ObjectID),
                 stop: reference => changed.Contains(reference.ObjectID)) != null;
         }
 

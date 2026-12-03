@@ -7,9 +7,9 @@ namespace PdfSharp.Pdf.IO
 {
     /// <summary>
     /// The walks over a document's objects that judge a signed file (what a page draws, what a locked field protects, what
-    /// reaches what), with one budget for all walks of one check. Each walk is linear in the file, but a file can be built so
-    /// that a walk repeats for each of many objects (a locked field's appearance per field, a widget's per widget). The
-    /// budget is <see cref="StepsPerEntry"/> steps per entry of the documents compared, and <see cref="MinSteps"/> more;
+    /// reaches what), with one budget for all walks of one check. Each walk is linear in the file, and what many fields or
+    /// widgets share is walked once, but a file can be built so that a walk repeats for each of many objects (a page's
+    /// climb up the page tree, per page). The budget is <see cref="StepsPerEntry"/> steps per entry of the documents compared, and <see cref="MinSteps"/> more;
     /// a step is one entry, array element or object the walks take, and an ordinary file needs a few dozen per entry. When
     /// the budget is spent the check stops with a limit refusal (<see cref="Parser.LimitExceeded"/>), so that the signature
     /// is not Valid and a save in Append mode is refused, never judged on a partial walk.

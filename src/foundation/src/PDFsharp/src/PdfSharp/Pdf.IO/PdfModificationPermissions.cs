@@ -204,6 +204,7 @@ namespace PdfSharp.Pdf.IO
         {
             var result = new Dictionary<PdfObjectID, string>();
             nodes = new Dictionary<PdfObjectID, string>();
+            var walked = new Walked();
             var signedNames = new HashSet<string>(old.Fields.Values.Where(field => IsSigned(field, out _)).Select(field => field.Name), StringComparer.Ordinal);
             foreach (var pair in old.Fields)
             {
@@ -222,11 +223,8 @@ namespace PdfSharp.Pdf.IO
                     if (current.Reference != null && !result.ContainsKey(current.Reference.ObjectID))
                         result[current.Reference.ObjectID] = reason;
                 }
-                foreach (var id in ReferencedObjects(old, field.Dictionary, walker))
-                {
-                    if (!result.ContainsKey(id))
-                        result[id] = reason;
-                }
+                foreach (var id in ReferencedObjects(old, field.Dictionary, walker, walked))
+                    result.TryAdd(id, reason);
             }
             return result;
 
@@ -238,20 +236,44 @@ namespace PdfSharp.Pdf.IO
             }
         }
 
-        // The indirect objects a field node refers to, directly or through others. The field node's own /Parent, /P (the
-        // page) and /Kids are not followed. What it draws (/AP, /MK) is followed to the end, whatever it reaches: a page,
-        // the catalog or another field may serve as resources, and stopping there could leave out what is drawn. Its
-        // other entries (its value, lock) stop at pages, the page tree, the catalog, the form, other field nodes and other
-        // annotations, which have rules of their own (a signature reference's /Data is the catalog).
-        static HashSet<PdfObjectID> ReferencedObjects(Snapshot old, PdfDictionary field, PdfObjectWalker walker)
+        // The indirect objects a field node refers to, directly or through others, that no field before it reached. The
+        // field node's own /Parent, /P (the page) and /Kids are not followed. What it draws (/AP, /MK) is followed to the
+        // end, whatever it reaches: a page, the catalog or another field may serve as resources, and stopping there could
+        // leave out what is drawn. Its other entries (its value, lock) stop at pages, the page tree, the catalog, the form,
+        // other field nodes and other annotations, which have rules of their own (a signature reference's /Data is the
+        // catalog).
+        static List<PdfObjectID> ReferencedObjects(Snapshot old, PdfDictionary field, PdfObjectWalker walker, Walked walked)
         {
-            var result = new HashSet<PdfObjectID>();
-            // What it draws first, to the end; an object reached there is walked again when the other entries reach it,
-            // where the walk stops at it. The field itself, reached again through what it draws, is followed whole.
-            walker.Walk([field.Elements["/AP"], field.Elements["/MK"]], reference => result.Add(reference.ObjectID));
+            var result = new List<PdfObjectID>();
+            // What it draws first, to the end; an object reached there is not walked again when the other entries reach
+            // it. The field itself, reached again through what it draws, is followed whole. Fields share what they draw
+            // (a font, its widths): an object walked for an earlier field is not walked again, for what it reaches was
+            // reached then, to the end or up to the same stops.
+            walker.Walk([field.Elements["/AP"], field.Elements["/MK"]], reference =>
+            {
+                if (!walked.Drawn.Add(reference.ObjectID))
+                    return false;
+                result.Add(reference.ObjectID);
+                return true;
+            });
             walker.Walk(field.Elements.Keys.Where(key => key is not ("/Parent" or "/P" or "/Kids" or "/AP" or "/MK")).Select(key => field.Elements[key]),
-                reference => !old.IsBoundary(reference.ObjectID) && result.Add(reference.ObjectID));
+                reference =>
+                {
+                    var id = reference.ObjectID;
+                    if (old.IsBoundary(id) || walked.Drawn.Contains(id) || !walked.Referenced.Add(id))
+                        return false;
+                    result.Add(id);
+                    return true;
+                });
             return result;
+        }
+
+        // The objects the walks of ReferencedObjects took for the fields so far: those followed to the end, and those
+        // followed up to the stops.
+        sealed class Walked
+        {
+            internal HashSet<PdfObjectID> Drawn { get; } = new();
+            internal HashSet<PdfObjectID> Referenced { get; } = new();
         }
 
         void CheckChange(PdfObjectID id, PdfObject oldObject, PdfObject? newObject, Snapshot old, Snapshot now)
