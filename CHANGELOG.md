@@ -1,5 +1,23 @@
 # FreePDF changelog
 
+## Unreleased
+
+- New `PdfReaderOptions.MaxDecodedStreamBytes` (default 256 MiB): the most one operation decodes from a
+  document's streams. It holds for a stream's `UnfilteredValue`, `TryUncompress`, `TryUnfilter` and
+  `ToString`, for page content when `XGraphics.FromPdfPage` draws on a page and when `ContentReader` or
+  `XPdfForm` reads one, for attachments, and for the document security store when validation data is added.
+  Every filter stage counts, and a stream that a page lists four times counts four times. Page content that a
+  document keeps decoded for drawing may total the limit, or 64 times its encoded size if that is more. Beyond
+  that a `PdfReaderException` names the stream and the limit, and the document is left as it was. These streams
+  had no limit: under a 1 GiB heap limit, a file of 757 bytes whose content inflates to 1.8 GiB made
+  `XGraphics.FromPdfPage` and `ContentReader.ReadContent` throw OutOfMemoryException; both now refuse it after
+  518 MiB. A new document has the default limit, also for pages imported into it.
+- `XGraphicsPdfPageOptions.Replace` does not decode the content it replaces. It allocated 128 MiB for a page
+  whose content inflates to 64 MiB; now it allocates nothing for it.
+- `ContentReader` and `XPdfForm` join a page's content streams in one pass. A page that lists a stream of
+  64 MiB four times allocated 1,023 MiB; now 384 MiB.
+- DCT data that counts against a limit is judged by its length: the filter passes it on as it is.
+
 ## 7.18.1
 
 - Opening an encrypted file whose `EncryptMetadata` is false decodes its metadata streams, to see whether they are
