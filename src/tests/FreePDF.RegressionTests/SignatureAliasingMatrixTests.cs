@@ -321,8 +321,6 @@ public class SignatureAliasingMatrixTests
 
     static bool Any(Kind _) => true;
     static bool DictionaryLike(Kind kind) => kind is Kind.Dictionary or Kind.Stream;
-    // The reader refuses a file whose widget has an array as an appearance, so such a file gets no verdict at all.
-    static bool NotArray(Kind kind) => kind != Kind.Array;
 
     // Cells this builder cannot make: signing adds its widget to the page's /Annots, which here is the /Kids array, and
     // the reader refuses a widget in the page tree. SignatureVerifierTests has that pair with an invisible signature
@@ -347,7 +345,9 @@ public class SignatureAliasingMatrixTests
 
     static readonly Role[] Roles =
     [
-        new("widget /AP", 2, NotArray, "",
+        // Since 7.18.0 the reader opens a file whose widget appearance, /Info or /Metadata is of another kind (an array, a
+        // number), so those roles take every kind.
+        new("widget /AP", 2, Any, "",
             (d, target) =>
             {
                 int widget = d.Add($"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [300 300 400 350] /P 3 0 R /AP << /N {d.Add(EmptyForm)} 0 R /R {target} 0 R >> >>");
@@ -360,9 +360,8 @@ public class SignatureAliasingMatrixTests
             (d, target) => d.Annotations.Add(d.Add(
                 $"<< /Type /Annot /Subtype /Stamp /Rect [300 300 400 350] /P 3 0 R /AP << /N {d.Add(EmptyForm)} 0 R /R {target} 0 R >> >>")),
             Kind.Stream),
-        // The reader refuses a file whose /Info or /Metadata is an array or a number.
-        new("trailer /Info", 2, DictionaryLike, "", (d, target) => d.Trailer = $"/Info {target} 0 R", Kind.Dictionary),
-        new("catalog /Metadata", 2, DictionaryLike, "", (d, target) => d.Catalog["/Metadata"] = $"{target} 0 R", Kind.Stream),
+        new("trailer /Info", 2, Any, "", (d, target) => d.Trailer = $"/Info {target} 0 R", Kind.Dictionary),
+        new("catalog /Metadata", 2, Any, "", (d, target) => d.Catalog["/Metadata"] = $"{target} 0 R", Kind.Stream),
         new("DSS /Certs", 1, Any, "", (d, target) => d.Catalog["/DSS"] = $"<< /Certs [{target} 0 R] >>", Kind.Stream),
         new("DSS /VRI", 1, Any, "", (d, target) => d.Catalog["/DSS"] = $"<< /VRI {target} 0 R >>", Kind.Dictionary),
         new("annotation in /Annots", 3, DictionaryLike, "/Subtype /Stamp /Rect [0 0 0 0]", (d, target) => d.Annotations.Add(target), Kind.Dictionary),
