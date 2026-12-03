@@ -40,9 +40,11 @@
 - The changes are judged in the order of their object numbers. When an update makes several, the reason may name
   another part of the same change: for example the page's /Annots instead of the form's /Fields for a new field.
 - The signature check opens the file and the earlier revisions it reads on their own within one budget for the
-  streams they decode while they are opened: four times that of one opening, 1 GiB or 256 times the file's size. Each
-  opening had a budget of its own, so a file with 64 revisions could decode about 15 GiB. An opening that a limit
-  refuses is no longer tried again in Import mode, which decoded the same streams again.
+  cross-reference and object streams they decode while they are opened (and the metadata streams of an encrypted
+  file that may not be encrypted): four times that of one opening, 1 GiB or 256 times the file's size. Each opening
+  had a budget of its own, so a file with 64 revisions could decode about 15 GiB. An opening that a limit refuses is
+  no longer tried again in Import mode, which decoded the same streams again. The XMP metadata that an opening in
+  Append mode reads is not part of that budget: it is read only when it is at most 16 MiB, in each opening.
 - An empty stream in the /Certs of the document security store is left out on every platform. Before .NET 9 it
   gave an empty certificate on Windows, and the signature check then failed with a NullReferenceException, so every
   signature of the file was Indeterminate.

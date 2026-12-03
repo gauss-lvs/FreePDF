@@ -270,8 +270,10 @@ then drops or that damaged data cuts short; a file beyond that throws
 whose `EncryptMetadata` is false count against the same limits, because the
 reader decodes them to see whether they are encrypted. Since 7.19.0 the
 signature check opens the file and the earlier revisions it reads on their
-own within one budget for all of them, four times that of one opening, and
-does not open one again in Import mode after a limit refused it. Other streams
+own within one budget for these streams of all of them, four times that of one
+opening, and does not open one again in Import mode after a limit refused it;
+the XMP metadata an opening in Append mode reads (at most 16 MiB) is not part
+of that budget. Other streams
 (page content, images, fonts) are decoded only when they are used. Since 7.19.0
 these operations decode at most `PdfReaderOptions.MaxDecodedStreamBytes`
 (256 MiB by default) each, counting every filter stage and each time a stream
