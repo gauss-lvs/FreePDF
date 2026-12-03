@@ -2203,10 +2203,11 @@ public class SignatureVerifierTests
         return output.ToArray();
     }
 
-    // A visible empty signature widget whose appearance dictionary has more entries than the walk over it visits (10,000):
-    // stopping there reported it unchanged, so a changed appearance beyond the limit went unseen.
+    // A visible empty signature widget whose appearance dictionary has 12,000 states. 7.10.1 walked 10,000 of them and
+    // counted the rest as changed, because a changed state beyond them went unseen; since 7.19.0 the walk goes to the end
+    // within the check's budget, so a change to the last state is seen, and validation data alone changes nothing.
     [Fact]
-    public async Task A_widget_too_large_to_walk_counts_as_changed()
+    public async Task A_change_to_any_state_of_a_large_widget_appearance_is_seen()
     {
         using var certificate = SelfSigned();
         byte[] signed;
@@ -2237,11 +2238,22 @@ public class SignatureVerifierTests
             document.Save(output);
             signed = output.ToArray();
         }
-        var updated = Update(signed, document => PdfDocumentSecurityStore.Add(document, [certificate.RawData]));
+        var options = new PdfSignatureVerificationOptions { TrustedRoots = [certificate] };
+        var validated = Update(signed, document => PdfDocumentSecurityStore.Add(document, [certificate.RawData]));
+        var changed = Update(signed, document =>
+        {
+            var widget = document.Pages[0].Elements.GetArray("/Annots")!.Elements
+                .Select(e => (e as PdfSharp.Pdf.Advanced.PdfReference)?.Value as PdfDictionary)
+                .First(d => d?.Elements.GetString("/T") == "empty")!;
+            var states = widget.Elements.GetDictionary("/AP")!.Elements.GetDictionary("/N")!;
+            var last = (PdfDictionary)((PdfSharp.Pdf.Advanced.PdfReference)states.Elements["/S11999"]!).Value;
+            last.Stream!.Value = Encoding.ASCII.GetBytes("0 0 100 50 re f");
+        });
 
-        var result = (await PdfSignatureVerifier.VerifyAsync(updated, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] }))
-            .Single(r => r.Intact);
+        var unchanged = (await PdfSignatureVerifier.VerifyAsync(validated, options)).Single(r => r.Intact);
+        var result = (await PdfSignatureVerifier.VerifyAsync(changed, options)).Single(r => r.Intact);
 
+        Assert.Equal(PdfSignatureStatus.Valid, unchanged.Status);
         Assert.NotEqual(PdfSignatureStatus.Valid, result.Status);
         Assert.Contains("visible signature field without a signature", result.UnexpectedChange);
     }

@@ -42,7 +42,7 @@ namespace PdfSharp.Pdf.IO
             }
 
             // Signed signature fields: the FieldMDP and DocMDP references of their signatures, and their locks.
-            foreach (var field in Fields(document.Catalog, names: false))
+            foreach (var field in Fields(document.Catalog, PdfObjectWalker.For(document), names: false))
             {
                 if (!IsSigned(field, out var signature))
                     continue;
@@ -140,7 +140,7 @@ namespace PdfSharp.Pdf.IO
         internal void Check(PdfDocument document, byte[] original, IReadOnlyCollection<PdfReference> written, string? password)
         {
             using var before = PdfReader.Open(new MemoryStream(original, false), password, PdfDocumentOpenMode.Import);
-            Check(View.Typed(before), View.Typed(document), written.Select(reference => reference.ObjectID));
+            Check(View.Typed(before), View.Typed(document), written.Select(reference => reference.ObjectID), PdfObjectWalker.For(before, document));
         }
 
         /// <summary>
@@ -152,20 +152,21 @@ namespace PdfSharp.Pdf.IO
         /// <param name="revision">The signed revision.</param>
         /// <param name="document">The file with the later revisions.</param>
         /// <param name="changed">The objects of the signed revision that differ in the file, also those it no longer has.</param>
-        internal void CheckParsed(PdfDocument revision, PdfDocument document, IEnumerable<PdfObjectID> changed)
-            => Check(View.Parsed(revision), View.Parsed(document), changed);
+        /// <param name="walker">The budget of the walks, shared with the rest of the check.</param>
+        internal void CheckParsed(PdfDocument revision, PdfDocument document, IEnumerable<PdfObjectID> changed, PdfObjectWalker walker)
+            => Check(View.Parsed(revision), View.Parsed(document), changed, walker);
 
-        void Check(View before, View after, IEnumerable<PdfObjectID> changed)
+        void Check(View before, View after, IEnumerable<PdfObjectID> changed, PdfObjectWalker walker)
         {
             // FreePDF 7.10: at P=1 an update may still add validation data (DSS) and document time-stamps, which
             // ISO 32000-2 12.8.4.3 and 12.8.5 and ETSI EN 319 142-1 (B-LT, B-LTA) add after the signatures; the rules
             // below allow nothing else at P=1.
-            var old = new Snapshot(before, forExemptions: true);
-            var now = new Snapshot(after, forExemptions: false);
+            var old = new Snapshot(before, walker, forExemptions: true);
+            var now = new Snapshot(after, walker, forExemptions: false);
 
             // Signed signature fields and locked fields cannot change at all: the field, the fields above it, its
             // widgets and their appearances. Nor can they be removed from the form or their pages.
-            var protectedObjects = ProtectedObjects(old, out var protectedNodes);
+            var protectedObjects = ProtectedObjects(old, walker, out var protectedNodes);
             // The trailer is reached by no object: a new or replaced document information dictionary is checked here.
             if (Restricted && now.Info != old.Info)
                 Need(2, "adding or replacing the document information");
@@ -199,7 +200,7 @@ namespace PdfSharp.Pdf.IO
         // field, the fields above it, and everything the field refers to (its signature, lock, appearances and their
         // resources), except pages, the catalog, the form and other fields. The field nodes (fields and widgets) are
         // also returned on their own.
-        Dictionary<PdfObjectID, string> ProtectedObjects(Snapshot old, out Dictionary<PdfObjectID, string> nodes)
+        Dictionary<PdfObjectID, string> ProtectedObjects(Snapshot old, PdfObjectWalker walker, out Dictionary<PdfObjectID, string> nodes)
         {
             var result = new Dictionary<PdfObjectID, string>();
             nodes = new Dictionary<PdfObjectID, string>();
@@ -217,10 +218,11 @@ namespace PdfSharp.Pdf.IO
                 nodes[pair.Key] = reason;
                 for (var current = field; current != null; current = Parent(old, current))
                 {
+                    walker.Step();
                     if (current.Reference != null && !result.ContainsKey(current.Reference.ObjectID))
                         result[current.Reference.ObjectID] = reason;
                 }
-                foreach (var id in ReferencedObjects(old, field.Dictionary))
+                foreach (var id in ReferencedObjects(old, field.Dictionary, walker))
                 {
                     if (!result.ContainsKey(id))
                         result[id] = reason;
@@ -236,58 +238,19 @@ namespace PdfSharp.Pdf.IO
             }
         }
 
-        const int MaxReferencedObjects = 100_000;
-
         // The indirect objects a field node refers to, directly or through others. The field node's own /Parent, /P (the
         // page) and /Kids are not followed. What it draws (/AP, /MK) is followed to the end, whatever it reaches: a page,
         // the catalog or another field may serve as resources, and stopping there could leave out what is drawn. Its
         // other entries (its value, lock) stop at pages, the page tree, the catalog, the form, other field nodes and other
-        // annotations, which have rules of their own (a signature reference's /Data is the catalog). A field that
-        // reaches more than MaxReferencedObjects is refused: what it protects cannot all be told.
-        static HashSet<PdfObjectID> ReferencedObjects(Snapshot old, PdfDictionary field)
+        // annotations, which have rules of their own (a signature reference's /Data is the catalog).
+        static HashSet<PdfObjectID> ReferencedObjects(Snapshot old, PdfDictionary field, PdfObjectWalker walker)
         {
             var result = new HashSet<PdfObjectID>();
-            // An object reached first through another entry, where the walk stops at boundaries, is walked again when what
-            // the field draws reaches it: then nothing stops it.
-            var walkedAsDrawn = new HashSet<PdfObjectID>();
-            var pending = new Stack<(PdfItem Item, bool Drawn)>();
-            pending.Push((field, false));
-            while (pending.Count > 0)
-            {
-                var (item, drawn) = pending.Pop();
-                if (item is PdfReference reference)
-                {
-                    if (drawn ? !walkedAsDrawn.Add(reference.ObjectID) : old.IsBoundary(reference.ObjectID) || result.Contains(reference.ObjectID))
-                        continue;
-                    result.Add(reference.ObjectID);
-                    if (reference.Value is not { } value)
-                        continue;
-                    if (result.Count > MaxReferencedObjects)
-                    {
-                        throw Refused($"A protected form field refers to more than {MaxReferencedObjects} objects.",
-                            "a protected form field that refers to more objects than FreePDF follows");
-                    }
-                    pending.Push((value, drawn));
-                }
-                else if (item is PdfDictionary dictionary)
-                {
-                    // The field's own /Parent, /P and /Kids are structure when it is walked as the field; reached again as
-                    // something the field draws (its appearance may use it as resources), every entry is followed.
-                    bool isField = ReferenceEquals(dictionary, field) && !drawn;
-                    foreach (var key in dictionary.Elements.Keys)
-                    {
-                        if (isField && key is "/Parent" or "/P" or "/Kids")
-                            continue;
-                        if (dictionary.Elements[key] is { } child)
-                            pending.Push((child, drawn || isField && key is "/AP" or "/MK"));
-                    }
-                }
-                else if (item is PdfArray array)
-                {
-                    foreach (var child in array.Elements)
-                        pending.Push((child, drawn));
-                }
-            }
+            // What it draws first, to the end; an object reached there is walked again when the other entries reach it,
+            // where the walk stops at it. The field itself, reached again through what it draws, is followed whole.
+            walker.Walk([field.Elements["/AP"], field.Elements["/MK"]], reference => result.Add(reference.ObjectID));
+            walker.Walk(field.Elements.Keys.Where(key => key is not ("/Parent" or "/P" or "/Kids" or "/AP" or "/MK")).Select(key => field.Elements[key]),
+                reference => !old.IsBoundary(reference.ObjectID) && result.Add(reference.ObjectID));
             return result;
         }
 
@@ -297,15 +260,11 @@ namespace PdfSharp.Pdf.IO
             if (!Restricted)
                 return;
             // What a page draws is page content, whatever else it also is (an appearance, the document information, a
-            // field, the catalog serving as resources): no exemption below applies to it. When the walk over what pages
-            // draw stopped at its limit, the exemptions for what could be drawn (appearances, information, metadata,
-            // fields, annotations) are not given either.
+            // field, the catalog serving as resources): no exemption below applies to it.
             if (old.PageObjects.Contains(id))
                 throw Refusal($"changing {Describe(oldObject, id)}, which a page draws");
-            bool maybeDrawn = old.PageObjectsIncomplete;
-            // The document security store's own objects (ISO 32000-2 12.8.4.3) may change at every level, unless a page
-            // could draw them (the walk over what pages draw stopped at its limit).
-            if (old.DssObjects.Contains(id) && !maybeDrawn)
+            // The document security store's own objects (ISO 32000-2 12.8.4.3) may change at every level.
+            if (old.DssObjects.Contains(id))
                 return;
 
             // An annotation other than a widget, and what it draws, may change only where annotations may (P=3), also where
@@ -315,20 +274,15 @@ namespace PdfSharp.Pdf.IO
             string annotationPlace = annotationPage >= 0 ? $" on page {annotationPage + 1}" : "";
             bool otherAnnotation = old.Annotations.TryGetValue(id, out var annotationNode) && !annotationNode.IsWidget
                                    || old.AnnotationFields.Contains(id);
-            if ((annotationDrawn || otherAnnotation || old.AnnotationAppearancesIncomplete)
+            if ((annotationDrawn || otherAnnotation)
                 && (old.Fields.ContainsKey(id) || old.Annotations.ContainsKey(id) || old.Appearances.Contains(id) || id == old.Info || id == old.Metadata))
             {
-                string change;
-                if (annotationDrawn)
-                    change = $"changing what an annotation{annotationPlace} draws (object {id.ObjectNumber})";
-                else if (otherAnnotation)
-                    change = $"changing an annotation other than a widget (object {id.ObjectNumber})";
-                else
-                    change = $"changing object {id.ObjectNumber}, which an annotation may draw (the annotations reach more objects than FreePDF follows)";
-                Need(3, change);
+                Need(3, annotationDrawn
+                    ? $"changing what an annotation{annotationPlace} draws (object {id.ObjectNumber})"
+                    : $"changing an annotation other than a widget (object {id.ObjectNumber})");
             }
 
-            if (old.Fields.ContainsKey(id) && !maybeDrawn)
+            if (old.Fields.ContainsKey(id))
             {
                 Need(2, $"filling in the form field '{old.Fields[id].Name}'");
                 CheckKeys(old, now, oldObject, newObject, $"the form field '{old.Fields[id].Name}'", FieldKeys);
@@ -380,7 +334,7 @@ namespace PdfSharp.Pdf.IO
             }
             // An annotation other than a widget may change as a whole only when the document reaches it as an annotation
             // alone (the root of the page tree may call itself a stamp and lie in /Annots).
-            if (old.Annotations.TryGetValue(id, out var annotation) && !maybeDrawn
+            if (old.Annotations.TryGetValue(id, out var annotation)
                 && (annotation.IsWidget || !old.AnnotationsReachedOtherwise.Contains(id)))
             {
                 if (annotation.IsWidget)
@@ -393,24 +347,24 @@ namespace PdfSharp.Pdf.IO
                 return;
             }
 
-            if (old.Appearances.Contains(id) && !maybeDrawn)
+            if (old.Appearances.Contains(id))
             {
                 Need(2, $"changing the appearance of a form field (object {id.ObjectNumber})");
                 return;
             }
-            if (old.AnnotationAppearancesOnly.Contains(id) && !maybeDrawn)
+            if (old.AnnotationAppearancesOnly.Contains(id))
             {
                 Need(3, $"changing the appearance of an annotation{annotationPlace} (object {id.ObjectNumber})");
                 return;
             }
             // The document information and metadata may change at P=2 and P=3; at P=1 an update that only adds
             // validation data leaves them as they are (PdfIncrementalUpdate does not write /ModDate then).
-            if (id == old.Info && old.InfoOnly && !maybeDrawn)
+            if (id == old.Info && old.InfoOnly)
             {
                 Need(2, "changing the document information");
                 return;
             }
-            if (id == old.Metadata && old.MetadataOnly && !maybeDrawn)
+            if (id == old.Metadata && old.MetadataOnly)
             {
                 Need(2, "changing the document metadata (XMP)");
                 return;
@@ -754,7 +708,7 @@ namespace PdfSharp.Pdf.IO
         // Every node of the form's field tree with its fully qualified name and its field type, which kids inherit. Without
         // names, every name is "" and none is refused for its length: reading the rules needs no names, and every file opened
         // in Append mode reads them, signed or not.
-        static IEnumerable<FieldNode> Fields(PdfDictionary catalog, bool names = true)
+        static IEnumerable<FieldNode> Fields(PdfDictionary catalog, PdfObjectWalker walker, bool names = true)
         {
             var form = Resolve(catalog.Elements[PdfCatalog.Keys.AcroForm]) as PdfDictionary;
             if (Resolve(form?.Elements[PdfAcroFormKeys.Fields]) is not PdfArray fields)
@@ -765,6 +719,7 @@ namespace PdfSharp.Pdf.IO
                 pending.Push((item, "", null, null));
             while (pending.Count > 0)
             {
+                walker.Step();
                 var (item, parent, inheritedType, parentID) = pending.Pop();
                 if (Resolve(item) is not PdfDictionary dictionary)
                     continue;
@@ -792,19 +747,18 @@ namespace PdfSharp.Pdf.IO
             }
         }
 
-        const int MaxStructureNodes = 1_000_000;
-
         /// <summary>
         /// The catalog, the pages as the reader found them, and the page-tree nodes above them: what they are follows from
         /// where they are, not from a /Type a dictionary gives itself, nor from /Kids on a page.
         /// </summary>
-        static HashSet<PdfObjectID> StructureIDs(View view)
+        static HashSet<PdfObjectID> StructureIDs(View view, PdfObjectWalker walker)
         {
             var result = new HashSet<PdfObjectID>();
             if (view.Catalog.Reference != null)
                 result.Add(view.Catalog.ObjectID);
-            for (int index = 0; index < view.Pages.Count && result.Count < MaxStructureNodes; index++)
+            for (int index = 0; index < view.Pages.Count; index++)
             {
+                walker.Step();
                 if (view.Pages[index] is not { } page)
                     continue;
                 if (page.Reference != null)
@@ -812,6 +766,7 @@ namespace PdfSharp.Pdf.IO
                 // The nodes above it, each once, with their /Kids when that is an array object of its own.
                 for (var parent = page.Elements["/Parent"] as PdfReference; parent != null && result.Add(parent.ObjectID);)
                 {
+                    walker.Step();
                     var node = parent.Value as PdfDictionary;
                     if (node?.Elements["/Kids"] is PdfReference kids)
                         result.Add(kids.ObjectID);
@@ -825,24 +780,27 @@ namespace PdfSharp.Pdf.IO
         sealed class Snapshot
         {
             // forExemptions: the snapshot before the update, whose objects the exemptions are given to.
-            internal Snapshot(View view, bool forExemptions)
+            internal Snapshot(View view, PdfObjectWalker walker, bool forExemptions)
             {
                 View = view;
+                _walker = walker;
                 Catalog = view.Catalog.ObjectID;
-                Structure = StructureIDs(view);
+                Structure = StructureIDs(view, walker);
                 Info = (view.Trailer.Elements[PdfTrailer.Keys.Info] as PdfReference)?.ObjectID;
                 Metadata = (view.Catalog.Elements[PdfCatalog.Keys.Metadata] as PdfReference)?.ObjectID;
-                CollectDss(view.Catalog.Elements["/DSS"]);
+                // The indirect objects of the document security store: the DSS, its arrays and VRI dictionaries, and the
+                // streams of certificates, OCSP responses and CRLs.
+                walker.Walk([view.Catalog.Elements["/DSS"]], reference => DssObjects.Add(reference.ObjectID));
                 // An object the document also reaches without the DSS (a page's content, a field) is not validation
                 // data, whatever the DSS refers to.
                 var catalog = Catalog;
                 if (DssObjects.Count > 0)
-                    DssObjects.ExceptWith(ReachableWithout(view, (dictionary, key) => key == "/DSS" && dictionary.Reference?.ObjectID == catalog));
+                    DssObjects.ExceptWith(ReachableWithout((dictionary, key) => key == "/DSS" && dictionary.Reference?.ObjectID == catalog));
                 var formItem = view.Catalog.Elements[PdfCatalog.Keys.AcroForm];
                 Form = (formItem as PdfReference)?.ObjectID;
                 FieldArray = ((Resolve(formItem) as PdfDictionary)?.Elements[PdfAcroFormKeys.Fields] as PdfReference)?.ObjectID;
 
-                foreach (var field in Fields(view.Catalog))
+                foreach (var field in Fields(view.Catalog, walker))
                 {
                     if (field.Reference != null)
                         Fields[field.Reference.ObjectID] = field;
@@ -862,6 +820,7 @@ namespace PdfSharp.Pdf.IO
 
                 for (int index = 0; index < view.Pages.Count; index++)
                 {
+                    walker.Step();
                     if (view.Pages[index] is not { } page)
                         continue;
                     if (page.Reference != null)
@@ -874,6 +833,7 @@ namespace PdfSharp.Pdf.IO
                         continue;
                     foreach (var item in annotations.Elements)
                     {
+                        walker.Step();
                         if (item is not PdfReference annotationReference || annotationReference.Value is not PdfDictionary annotation)
                             continue;
                         var subtype = annotation.Elements.GetName("/Subtype");
@@ -885,13 +845,7 @@ namespace PdfSharp.Pdf.IO
 
                 // What decides how every page shows, outside the pages: which optional content is visible (ISO 32000-1
                 // 8.11.4) and the output intents colours are rendered for (14.11.5).
-                var shown = new Stack<PdfItem>();
-                foreach (var key in new[] { "/OCProperties", "/OutputIntents" })
-                {
-                    if (view.Catalog.Elements[key] is { } value)
-                        shown.Push(value);
-                }
-                CollectDrawn(shown);
+                CollectDrawn([view.Catalog.Elements["/OCProperties"], view.Catalog.Elements["/OutputIntents"]]);
                 if (!forExemptions)
                     return;
 
@@ -901,13 +855,12 @@ namespace PdfSharp.Pdf.IO
                 // exemption must not cover, and its change falls under the other rules.
                 if (Appearances.Count > 0)
                 {
-                    Appearances.ExceptWith(ReachableWithout(view,
-                        (dictionary, key) => key == "/AP" && AnnotationSubtype(dictionary) == "/Widget"));
+                    Appearances.ExceptWith(ReachableWithout((dictionary, key) => key == "/AP" && AnnotationSubtype(dictionary) == "/Widget"));
                 }
                 if (AnnotationAppearances.Count > 0)
                 {
                     AnnotationAppearancesOnly.UnionWith(AnnotationAppearances.Keys);
-                    AnnotationAppearancesOnly.ExceptWith(ReachableWithout(view,
+                    AnnotationAppearancesOnly.ExceptWith(ReachableWithout(
                         (dictionary, key) => key == "/AP" && AnnotationSubtype(dictionary) is { } subtype && subtype != "/Widget"));
                 }
                 if (AnnotationArrays.Count > 0 || Annotations.Values.Any(annotation => !annotation.IsWidget))
@@ -915,16 +868,16 @@ namespace PdfSharp.Pdf.IO
                     // Left out: the pages' /Annots, and the structure tree's references to annotations (an object
                     // reference's /Obj), which show nothing. The structure tree itself is walked: its root may also lie
                     // in /Annots.
-                    var otherwise = ReachableWithout(view, (dictionary, key) =>
+                    var otherwise = ReachableWithout((dictionary, key) =>
                         key == "/Annots" && dictionary.Reference is { } reference && Pages.ContainsKey(reference.ObjectID)
                         || key == "/Obj" && NameValue(dictionary.Elements["/Type"]) is null or "/OBJR");
                     AnnotationsReachedOtherwise.UnionWith(Annotations.Keys.Where(otherwise.Contains));
                     AnnotationsReachedOtherwise.UnionWith(AnnotationArrays.Keys.Where(otherwise.Contains));
                 }
                 var trailer = view.Trailer;
-                InfoOnly = Info is { } info && !ReachableWithout(view, (dictionary, key) => key == "/Info" && ReferenceEquals(dictionary, trailer)).Contains(info);
+                InfoOnly = Info is { } info && !ReachableWithout((dictionary, key) => key == "/Info" && ReferenceEquals(dictionary, trailer)).Contains(info);
                 MetadataOnly = Metadata is { } metadata
-                               && !ReachableWithout(view, (dictionary, key) => key == "/Metadata" && dictionary.Reference?.ObjectID == catalog).Contains(metadata);
+                               && !ReachableWithout((dictionary, key) => key == "/Metadata" && dictionary.Reference?.ObjectID == catalog).Contains(metadata);
             }
 
             // What AnnotationAppearances holds that the document reaches only through annotations' appearances.
@@ -942,34 +895,10 @@ namespace PdfSharp.Pdf.IO
                 => dictionary.Elements.ContainsKey("/Rect") ? NameValue(dictionary.Elements["/Subtype"]) : null;
 
             // The indirect objects reachable from the trailer when the walk leaves out the entries `skip` names.
-            static HashSet<PdfObjectID> ReachableWithout(View view, Func<PdfDictionary, string, bool> skip)
+            HashSet<PdfObjectID> ReachableWithout(Func<PdfDictionary, string, bool> skip)
             {
                 var result = new HashSet<PdfObjectID>();
-                var pending = new Stack<PdfItem>();
-                pending.Push(view.Trailer);
-                while (pending.Count > 0)
-                {
-                    var current = pending.Pop();
-                    if (current is PdfReference reference)
-                    {
-                        if (!result.Add(reference.ObjectID) || reference.Value is not { } value)
-                            continue;
-                        current = value;
-                    }
-                    if (current is PdfDictionary dictionary)
-                    {
-                        foreach (var key in dictionary.Elements.Keys)
-                        {
-                            if (!skip(dictionary, key) && dictionary.Elements[key] is { } child)
-                                pending.Push(child);
-                        }
-                    }
-                    else if (current is PdfArray array)
-                    {
-                        foreach (var child in array.Elements)
-                            pending.Push(child);
-                    }
-                }
+                _walker.Walk([View.Trailer], reference => result.Add(reference.ObjectID), skip);
                 return result;
             }
 
@@ -984,60 +913,22 @@ namespace PdfSharp.Pdf.IO
             // Everything an annotation other than a widget draws, with its page: its appearance dictionary and streams and
             // whatever they reach, followed to the end. Such an object may change only where annotations may (P=3),
             // whatever else it also is: a stream a stamp shares with an editable field's appearance changes the stamp too.
-            // Beyond MaxAnnotationObjects the walk stops, and every exemption that P=2 grants needs P=3.
             internal Dictionary<PdfObjectID, int> AnnotationAppearances { get; } = new();
-            internal bool AnnotationAppearancesIncomplete { get; private set; }
             // Fields whose /Subtype names an annotation other than a widget.
             internal HashSet<PdfObjectID> AnnotationFields { get; } = new();
-            const int MaxAnnotationObjects = 1_000_000;
-
             void CollectAnnotationDrawn(PdfItem appearance, int page)
-            {
-                var pending = new Stack<PdfItem>();
-                pending.Push(appearance);
-                while (pending.Count > 0 && !AnnotationAppearancesIncomplete)
-                {
-                    var item = pending.Pop();
-                    if (item is PdfReference reference)
-                    {
-                        if (AnnotationAppearances.ContainsKey(reference.ObjectID))
-                            continue;
-                        AnnotationAppearances[reference.ObjectID] = page;
-                        if (AnnotationAppearances.Count > MaxAnnotationObjects)
-                        {
-                            AnnotationAppearancesIncomplete = true;
-                            break;
-                        }
-                        item = reference.Value;
-                    }
-                    if (item is PdfDictionary dictionary)
-                    {
-                        foreach (var value in dictionary.Elements.Values)
-                        {
-                            if (value != null)
-                                pending.Push(value);
-                        }
-                    }
-                    else if (item is PdfArray array)
-                    {
-                        foreach (var element in array.Elements)
-                            pending.Push(element);
-                    }
-                }
-            }
+                => _walker.Walk([appearance], reference => AnnotationAppearances.TryAdd(reference.ObjectID, page));
+
             // Everything a page draws: its content, its resources (its own or inherited) and transparency group, and
             // whatever they reach, through form XObjects, fonts, patterns and soft masks, followed to the end whatever it
             // is: a resource may be called /P, and a page, the page tree or the catalog may serve as resources, so no
             // name and no kind of object stops the walk. An appearance stream among them is also drawn by the page. The
             // catalog's optional content properties and output intents count too: they decide how every page shows.
-            // Beyond MaxPageObjects the walk stops, and every appearance counts as drawn by a page.
             internal HashSet<PdfObjectID> PageObjects { get; } = new();
-            internal bool PageObjectsIncomplete { get; private set; }
-            const int MaxPageObjects = 1_000_000;
 
             void CollectPageObjects(PdfDictionary page)
             {
-                var pending = new Stack<PdfItem>();
+                var drawn = new List<PdfItem?>();
                 // Every entry of the page but its place in the document and what it does rather than shows: its content,
                 // resources and group, and also its boxes, rotation and anything else on it (a box may hold an indirect
                 // number that, changed, crops what was signed). Left out: the page tree, annotations, beads, actions and
@@ -1045,9 +936,8 @@ namespace PdfSharp.Pdf.IO
                 // private application data; followed, they reach pages and from there the fields on them.
                 foreach (var key in page.Elements.Keys)
                 {
-                    if (key is not ("/Parent" or "/Annots" or "/B" or "/AA" or "/PresSteps" or "/SeparationInfo" or "/DPart" or "/PieceInfo")
-                        && page.Elements[key] is { } value)
-                        pending.Push(value);
+                    if (key is not ("/Parent" or "/Annots" or "/B" or "/AA" or "/PresSteps" or "/SeparationInfo" or "/DPart" or "/PieceInfo"))
+                        drawn.Add(page.Elements[key]);
                 }
                 // The attributes it inherits (ISO 32000-1 7.7.3.4) when it does not set them: from the nearest node above.
                 foreach (var key in new[] { "/Resources", "/MediaBox", "/CropBox", "/Rotate" })
@@ -1055,84 +945,27 @@ namespace PdfSharp.Pdf.IO
                     if (page.Elements.ContainsKey(key))
                         continue;
                     var seenNodes = new HashSet<PdfDictionary> { page };
-                    for (var node = Resolve(page.Elements["/Parent"]) as PdfDictionary; node != null && seenNodes.Add(node) && seenNodes.Count <= 1000;
+                    for (var node = Resolve(page.Elements["/Parent"]) as PdfDictionary; node != null && seenNodes.Add(node);
                          node = Resolve(node.Elements["/Parent"]) as PdfDictionary)
                     {
+                        _walker.Step();
                         if (node.Elements[key] is { } inherited)
                         {
-                            pending.Push(inherited);
+                            drawn.Add(inherited);
                             break;
                         }
                     }
                 }
-                CollectDrawn(pending);
+                CollectDrawn(drawn);
             }
 
             // Follows every reference from the given items to the end, adding each object to PageObjects.
-            void CollectDrawn(Stack<PdfItem> pending)
-            {
-                while (pending.Count > 0 && !PageObjectsIncomplete)
-                {
-                    var item = pending.Pop();
-                    if (item is PdfReference reference)
-                    {
-                        if (!PageObjects.Add(reference.ObjectID))
-                            continue;
-                        if (PageObjects.Count > MaxPageObjects)
-                        {
-                            PageObjectsIncomplete = true;
-                            break;
-                        }
-                        item = reference.Value;
-                    }
-                    if (item is PdfDictionary dictionary)
-                    {
-                        foreach (var value in dictionary.Elements.Values)
-                        {
-                            if (value != null)
-                                pending.Push(value);
-                        }
-                    }
-                    else if (item is PdfArray array)
-                    {
-                        foreach (var element in array.Elements)
-                            pending.Push(element);
-                    }
-                }
-            }
+            void CollectDrawn(IEnumerable<PdfItem?> items) => _walker.Walk(items, reference => PageObjects.Add(reference.ObjectID));
+
             internal Dictionary<PdfObjectID, int> Pages { get; } = new();
             internal Dictionary<PdfObjectID, int> AnnotationArrays { get; } = new();
             internal Dictionary<PdfObjectID, AnnotationNode> Annotations { get; } = new();
             internal HashSet<PdfObjectID> DssObjects { get; } = new();
-
-            // The indirect objects of the document security store: the DSS, its arrays and VRI dictionaries, and the
-            // streams of certificates, OCSP responses and CRLs.
-            void CollectDss(PdfItem? item)
-            {
-                var pending = new Stack<PdfItem>();
-                if (item != null)
-                    pending.Push(item);
-                while (pending.Count > 0)
-                {
-                    var current = pending.Pop();
-                    if (current is PdfReference reference)
-                    {
-                        if (!DssObjects.Add(reference.ObjectID) || reference.Value is not { } value)
-                            continue;
-                        current = value;
-                    }
-                    if (current is PdfDictionary dictionary)
-                    {
-                        foreach (var child in dictionary.Elements.Values)
-                            pending.Push(child);
-                    }
-                    else if (current is PdfArray array)
-                    {
-                        foreach (var child in array.Elements)
-                            pending.Push(child);
-                    }
-                }
-            }
 
             // Objects with rules of their own, at which the objects of a protected field end.
             internal bool IsBoundary(PdfObjectID id)
@@ -1147,6 +980,8 @@ namespace PdfSharp.Pdf.IO
 
             // The catalog, the nodes of the page tree and the pages.
             internal HashSet<PdfObjectID> Structure { get; }
+
+            readonly PdfObjectWalker _walker;
         }
 
         // The indirect objects of an annotation's appearance (ISO 32000-1 12.5.5): the /AP dictionary, its /N, /R and

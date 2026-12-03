@@ -30,7 +30,14 @@ namespace PdfSharp.Pdf.IO
                 if (reference.Value is not { } value)
                     continue;
                 // Numbers, names and strings that are objects of their own are copied as they are.
-                var copy = value is PdfDictionary or PdfArray ? (PdfObject)result.Copy(value) : value.Clone();
+                PdfObject copy;
+                if (value is PdfDictionary or PdfArray)
+                    copy = (PdfObject)result.Copy(value);
+                else
+                {
+                    copy = value.Clone();
+                    result.Entries++;
+                }
                 result.ReferenceTo(reference.ObjectID).Value = copy;
                 if (value is PdfDictionary { Stream: { } stream })
                     result._streams[reference.ObjectID] = Hash(stream.Value);
@@ -54,6 +61,12 @@ namespace PdfSharp.Pdf.IO
         internal PdfDictionary Trailer { get; private set; } = null!;
 
         /// <summary>
+        /// The entries of the objects: each object, and each entry, element and nested dictionary or array in it, the
+        /// trailer's too. The walks of a check get a budget by it (<see cref="PdfObjectWalker"/>).
+        /// </summary>
+        internal long Entries { get; private set; }
+
+        /// <summary>
         /// The object with the given identifier as parsed, or null if the file has none.
         /// </summary>
         internal PdfObject? Get(PdfObjectID id) => _references.TryGetValue(id, out var reference) ? reference.Value : null;
@@ -66,34 +79,10 @@ namespace PdfSharp.Pdf.IO
         /// <summary>
         /// Every object the trailer reaches, also one that a reference names but the file lacks.
         /// </summary>
-        internal HashSet<PdfObjectID> Reachable()
+        internal HashSet<PdfObjectID> Reachable(PdfObjectWalker walker)
         {
             var result = new HashSet<PdfObjectID>();
-            var pending = new Stack<PdfItem>();
-            pending.Push(Trailer);
-            while (pending.Count > 0)
-            {
-                var item = pending.Pop();
-                if (item is PdfReference reference)
-                {
-                    if (!result.Add(reference.ObjectID) || reference.Value is not { } value)
-                        continue;
-                    item = value;
-                }
-                if (item is PdfDictionary dictionary)
-                {
-                    foreach (var child in dictionary.Elements.Values)
-                    {
-                        if (child != null)
-                            pending.Push(child);
-                    }
-                }
-                else if (item is PdfArray array)
-                {
-                    foreach (var child in array.Elements)
-                        pending.Push(child);
-                }
-            }
+            walker.Walk([Trailer], reference => result.Add(reference.ObjectID));
             return result;
         }
 
@@ -130,6 +119,7 @@ namespace PdfSharp.Pdf.IO
         // Direct objects are nested at most Parser.MaxNesting levels deep.
         PdfItem Copy(PdfItem item)
         {
+            Entries++;
             switch (item)
             {
                 case PdfReference reference:
