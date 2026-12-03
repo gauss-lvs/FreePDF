@@ -2,6 +2,7 @@
 // them walk the same objects again and again is not judged, and a large ordinary form is. Original fixtures, self-signed
 // identities; MIT, see LICENSE.
 #if NET8_0_OR_GREATER
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -90,6 +91,150 @@ public class SignatureWalkLimitTests
         document.Save(output);
 
         Assert.True(output.Length > signed.Length);
+    }
+
+    // 1,000 pages inherit one direct /Resources dictionary from their page-tree node, whose /Font map names 2,000 fonts,
+    // as a template-made document may. Each page draws the same resources; walked again for each page, the map alone is
+    // 2 million steps in each revision. Each direct dictionary a page inherits is walked once.
+    [Fact]
+    public async Task A_signed_file_whose_pages_inherit_large_resources_is_judged()
+    {
+        using var certificate = SelfSigned();
+        var signed = SignExisting(PagesInheritingLargeResources(1000, 2000), certificate, "approval");
+        var updated = AppendInformationUpdate(signed, "Later");
+
+        var result = Assert.Single(await PdfSignatureVerifier.VerifyAsync(updated, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] }));
+
+        Assert.True(result.Status == PdfSignatureStatus.Valid, string.Join("; ", result.Reasons));
+    }
+
+    [Fact]
+    public void An_append_save_of_a_file_whose_pages_inherit_large_resources_is_written()
+    {
+        using var certificate = SelfSigned();
+        var signed = SignExisting(PagesInheritingLargeResources(1000, 2000), certificate, "approval");
+        using var document = PdfReader.Open(new MemoryStream(signed), PdfDocumentOpenMode.Append);
+        document.Info.Title = "Later";
+        using var output = new MemoryStream();
+
+        document.Save(output);
+
+        Assert.True(output.Length > signed.Length);
+    }
+
+    // 4,000 check boxes whose /AP /N is one dictionary of 50,000 appearance states. Up to now every widget listed every
+    // state again, outside the budget: 200 million steps in each revision, for a file of 1 MB. Each dictionary of states
+    // is listed once.
+    [Fact]
+    public async Task A_form_whose_widgets_share_one_large_dictionary_of_states_is_judged_quickly()
+    {
+        using var certificate = SelfSigned();
+        var signed = SignExisting(WidgetsSharingOneStateDictionary(4000, 50_000), certificate, "approval");
+        var updated = AppendInformationUpdate(signed, "Later");
+
+        var watch = Stopwatch.StartNew();
+        var result = Assert.Single(await PdfSignatureVerifier.VerifyAsync(updated, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] }));
+
+        Assert.True(result.Status == PdfSignatureStatus.Valid, string.Join("; ", result.Reasons));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"The check took {watch.Elapsed}.");
+    }
+
+    // The same form, opened: the reader typed the states of a dictionary of states again for each widget that lists it,
+    // 200 million lookups (PDFsharp 6.2.4 too). Each dictionary of states is typed once.
+    [Fact]
+    public void A_form_whose_widgets_share_one_large_dictionary_of_states_opens_quickly()
+    {
+        var pdf = WidgetsSharingOneStateDictionary(4000, 50_000);
+
+        var watch = Stopwatch.StartNew();
+        using var document = PdfReader.Open(new MemoryStream(pdf), PdfDocumentOpenMode.Import);
+
+        Assert.Equal(4001, document.Catalog.GetAcroForm()!.Fields.Count);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"Opening took {watch.Elapsed}.");
+    }
+
+    // 30,000 fields, and a signature field whose /Lock includes 30,000 names none of them has. Up to now each field was
+    // matched against every name, outside the budget: 900 million comparisons. The names are looked up.
+    [Fact]
+    public async Task A_form_with_a_long_list_of_locked_names_is_judged_quickly()
+    {
+        using var certificate = SelfSigned();
+        var signed = SignExisting(FieldsAndALongLock(30_000, 30_000), certificate, "approval");
+        var updated = AppendInformationUpdate(signed, "Later");
+
+        var watch = Stopwatch.StartNew();
+        var result = Assert.Single(await PdfSignatureVerifier.VerifyAsync(updated, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] }));
+
+        Assert.True(result.Status == PdfSignatureStatus.Valid, string.Join("; ", result.Reasons));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"The check took {watch.Elapsed}.");
+    }
+
+    // The empty signature field "approval" whose /Lock locks every field; `pages` pages below one page-tree node whose
+    // direct /Resources has a /Font map of `fonts` fonts.
+    static byte[] PagesInheritingLargeResources(int pages, int fonts)
+    {
+        const int firstFont = 5;
+        int firstPage = firstFont + fonts;
+        var fontMap = string.Join(" ", Enumerable.Range(0, fonts).Select(n => $"/F{n} {firstFont + n} 0 R"));
+        var pageList = string.Join(" ", Enumerable.Range(firstPage, pages).Select(n => $"{n} 0 R"));
+        var objects = new List<string>
+        {
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
+            $"<< /Type /Pages /Kids [{pageList}] /Count {pages} /MediaBox [0 0 612 792] /Resources << /Font << {fontMap} >> >> >>",
+            "<< /Length 0 >>\nstream\n\nendstream",
+            $"<< /Type /Annot /Subtype /Widget /FT /Sig /T (approval) /Rect [36 36 196 76] /P {firstPage} 0 R /Lock << /Type /SigFieldLock /Action /All >> >>",
+        };
+        for (int index = 0; index < fonts; index++)
+            objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        for (int index = 0; index < pages; index++)
+        {
+            var annotations = index == 0 ? " /Annots [4 0 R]" : "";
+            objects.Add($"<< /Type /Page /Parent 2 0 R /Contents 3 0 R{annotations} >>");
+        }
+        return TestPdf.Create(objects.ToArray());
+    }
+
+    // The empty signature field "approval", and `widgets` check boxes on the page whose /AP /N is one indirect dictionary
+    // of `states` states, each the same form XObject.
+    static byte[] WidgetsSharingOneStateDictionary(int widgets, int states)
+    {
+        const int firstWidget = 7;
+        var widgetList = string.Join(" ", Enumerable.Range(firstWidget, widgets).Select(n => $"{n} 0 R"));
+        var objects = new List<string>
+        {
+            $"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R {widgetList}] /DA (/Helv 0 Tf 0 g) >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R {widgetList}] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (approval) /Rect [36 36 196 76] /P 3 0 R >>",
+            $"<< {string.Join(" ", Enumerable.Range(0, states).Select(n => $"/s{n} 6 0 R"))} >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 14 >>\nstream\n0 0 10 10 re f\nendstream",
+        };
+        for (int index = 0; index < widgets; index++)
+        {
+            objects.Add($"<< /Type /Annot /Subtype /Widget /FT /Btn /T (b{index}) /Rect [300 300 310 310] /P 3 0 R /AS /s0 " +
+                "/AP << /N 5 0 R >> >>");
+        }
+        return TestPdf.Create(objects.ToArray());
+    }
+
+    // `fields` text fields without widgets, and the empty signature field "approval" whose /Lock includes `names` names
+    // that no field has.
+    static byte[] FieldsAndALongLock(int fields, int names)
+    {
+        const int firstField = 5;
+        var fieldList = string.Join(" ", Enumerable.Range(firstField, fields).Select(n => $"{n} 0 R"));
+        var lockNames = string.Join(" ", Enumerable.Range(0, names).Select(n => $"(g{n})"));
+        var objects = new List<string>
+        {
+            $"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R {fieldList}] /DA (/Helv 0 Tf 0 g) >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (approval) /Rect [36 36 196 76] /P 3 0 R " +
+                $"/Lock << /Type /SigFieldLock /Action /Include /Fields [{lockNames}] >> >>",
+        };
+        for (int index = 0; index < fields; index++)
+            objects.Add($"<< /FT /Tx /T (f{index}) /V (x) >>");
+        return TestPdf.Create(objects.ToArray());
     }
 
     // The empty signature field "approval" whose /Lock locks every field, and text fields that each have an appearance of

@@ -33,14 +33,20 @@ namespace PdfSharp.Pdf.IO
         /// <summary>
         /// Counts one step, and throws when the budget is spent.
         /// </summary>
-        internal void Step()
+        internal void Step() => Step(1);
+
+        /// <summary>
+        /// Counts the given number of steps, for work that costs more than one, and throws when the budget is spent.
+        /// </summary>
+        internal void Step(long steps)
         {
             if (_limit < 0)
             {
                 _limit = StepsPerEntry * _documents.Sum(document => document.ParsedObjects?.Entries ?? Entries(document)) + MinSteps;
                 _left = _limit;
             }
-            if (--_left < 0)
+            _left -= steps;
+            if (_left < 0)
             {
                 throw Parser.LimitExceeded($"Checking the changes to the signed file takes more than {_limit:N0} steps " +
                     $"({StepsPerEntry} per entry of its objects, and {MinSteps:N0} more); FreePDF does not judge such a file.");

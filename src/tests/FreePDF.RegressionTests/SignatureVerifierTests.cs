@@ -2205,9 +2205,12 @@ public class SignatureVerifierTests
 
     // A visible empty signature widget whose appearance dictionary has 12,000 states. 7.10.1 walked 10,000 of them and
     // counted the rest as changed, because a changed state beyond them went unseen; since 7.19.0 the walk goes to the end
-    // within the check's budget, so a change to the last state is seen, and validation data alone changes nothing.
-    [Fact]
-    public async Task A_change_to_any_state_of_a_large_widget_appearance_is_seen()
+    // within the check's budget, so a change to the first or the last state is seen (the walk takes them last and first),
+    // and validation data alone changes nothing.
+    [Theory]
+    [InlineData("/S0")]
+    [InlineData("/S11999")]
+    public async Task A_change_to_any_state_of_a_large_widget_appearance_is_seen(string state)
     {
         using var certificate = SelfSigned();
         byte[] signed;
@@ -2246,8 +2249,8 @@ public class SignatureVerifierTests
                 .Select(e => (e as PdfSharp.Pdf.Advanced.PdfReference)?.Value as PdfDictionary)
                 .First(d => d?.Elements.GetString("/T") == "empty")!;
             var states = widget.Elements.GetDictionary("/AP")!.Elements.GetDictionary("/N")!;
-            var last = (PdfDictionary)((PdfSharp.Pdf.Advanced.PdfReference)states.Elements["/S11999"]!).Value;
-            last.Stream!.Value = Encoding.ASCII.GetBytes("0 0 100 50 re f");
+            var changedState = (PdfDictionary)((PdfSharp.Pdf.Advanced.PdfReference)states.Elements[state]!).Value;
+            changedState.Stream!.Value = Encoding.ASCII.GetBytes("0 0 100 50 re f");
         });
 
         var unchanged = (await PdfSignatureVerifier.VerifyAsync(validated, options)).Single(r => r.Intact);

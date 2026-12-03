@@ -212,7 +212,7 @@ namespace PdfSharp.Pdf.IO
                 string reason;
                 if (signedNames.Contains(field.Name))
                     reason = $"the signed signature field '{field.Name}'";
-                else if (IsLocked(field.Name))
+                else if (IsLocked(field.Name, walker))
                     reason = $"the form field '{field.Name}' (locked by a signature)";
                 else
                     continue;
@@ -652,7 +652,7 @@ namespace PdfSharp.Pdf.IO
         /// </summary>
         internal bool PermitsOnlyValidationData => _permission == 1;
 
-        bool IsLocked(string fieldName) => _locks.Any(fieldLock => fieldLock.Locks(fieldName));
+        bool IsLocked(string fieldName, PdfObjectWalker walker) => _locks.Any(fieldLock => fieldLock.Locks(fieldName, walker));
 
         InvalidOperationException Refusal(string change)
         {
@@ -819,7 +819,7 @@ namespace PdfSharp.Pdf.IO
                         Fields[field.Reference.ObjectID] = field;
                     var subtype = NameValue(field.Dictionary.Elements["/Subtype"]);
                     if (subtype == "/Widget")
-                        Appearances.UnionWith(AppearanceObjects(field.Dictionary));
+                        CollectAppearanceObjects(field.Dictionary);
                     // A field that is another kind of annotation: the reader takes it off its page's /Annots, but a viewer
                     // still draws it from there, so it and what it draws keep the annotation rule.
                     else if (subtype is { Length: > 1 })
@@ -923,6 +923,32 @@ namespace PdfSharp.Pdf.IO
             internal PdfObjectID? FieldArray { get; }
             internal Dictionary<PdfObjectID, FieldNode> Fields { get; } = new();
             internal HashSet<PdfObjectID> Appearances { get; } = new();
+
+            // The indirect objects of a widget's appearance (ISO 32000-1 12.5.5): the /AP dictionary, its /N, /R and /D
+            // entries, and the streams of a dictionary of states. Widgets may share an /AP dictionary or a dictionary of
+            // states; each is listed once.
+            void CollectAppearanceObjects(PdfDictionary annotation)
+            {
+                var apItem = annotation.Elements["/AP"];
+                if (apItem is PdfReference apReference && !Appearances.Add(apReference.ObjectID))
+                    return;
+                if (Resolve(apItem) is not PdfDictionary appearances)
+                    return;
+                foreach (var key in new[] { "/N", "/R", "/D" })
+                {
+                    var item = appearances.Elements[key];
+                    if (item is PdfReference reference && !Appearances.Add(reference.ObjectID))
+                        continue;
+                    if (Resolve(item) is not PdfDictionary { Stream: null } states)
+                        continue;
+                    foreach (var state in states.Elements.Keys)
+                    {
+                        _walker.Step();
+                        if (states.Elements[state] is PdfReference stateReference)
+                            Appearances.Add(stateReference.ObjectID);
+                    }
+                }
+            }
             // Everything an annotation other than a widget draws, with its page: its appearance dictionary and streams and
             // whatever they reach, followed to the end. Such an object may change only where annotations may (P=3),
             // whatever else it also is: a stream a stamp shares with an editable field's appearance changes the stamp too.
@@ -964,7 +990,10 @@ namespace PdfSharp.Pdf.IO
                         _walker.Step();
                         if (node.Elements[key] is { } inherited)
                         {
-                            drawn.Add(inherited);
+                            // A direct value that other pages inherit too was walked for the first of them: what it reaches
+                            // is in PageObjects already.
+                            if (inherited is PdfReference || _inheritedWalked.Add(inherited))
+                                drawn.Add(inherited);
                             break;
                         }
                     }
@@ -995,32 +1024,10 @@ namespace PdfSharp.Pdf.IO
             internal HashSet<PdfObjectID> Structure { get; }
 
             readonly PdfObjectWalker _walker;
+            // Direct values of page-tree nodes that pages inherit, by identity.
+            readonly HashSet<PdfItem> _inheritedWalked = new();
         }
 
-        // The indirect objects of an annotation's appearance (ISO 32000-1 12.5.5): the /AP dictionary, its /N, /R and
-        // /D entries, and the streams of a dictionary of states.
-        static IEnumerable<PdfObjectID> AppearanceObjects(PdfDictionary annotation)
-        {
-            var apItem = annotation.Elements["/AP"];
-            if (apItem is PdfReference apReference)
-                yield return apReference.ObjectID;
-            if (Resolve(apItem) is not PdfDictionary appearances)
-                yield break;
-            foreach (var key in new[] { "/N", "/R", "/D" })
-            {
-                var item = appearances.Elements[key];
-                if (item is PdfReference reference)
-                    yield return reference.ObjectID;
-                if (Resolve(item) is PdfDictionary { Stream: null } states)
-                {
-                    foreach (var state in states.Elements.Values)
-                    {
-                        if (state is PdfReference stateReference)
-                            yield return stateReference.ObjectID;
-                    }
-                }
-            }
-        }
 
         // A document as the rules read it: its objects as the reader parsed them (the signature verifier, which judges what
         // the file says), or as they are now (a save, which writes what the document holds now). Both sides of a check are
@@ -1096,15 +1103,16 @@ namespace PdfSharp.Pdf.IO
         // The fields a FieldMDP transform or a /Lock dictionary locks (/Action /All, /Include or /Exclude).
         sealed class FieldLock
         {
-            FieldLock(string action, List<string> names)
+            FieldLock(string action, HashSet<string> names)
             {
                 _action = action;
                 _names = names;
+                _longestName = names.Count > 0 ? names.Max(name => name.Length) : 0;
             }
 
             internal static FieldLock From(PdfDictionary parameters)
             {
-                var names = new List<string>();
+                var names = new HashSet<string>(StringComparer.Ordinal);
                 if (Resolve(parameters.Elements["/Fields"]) is PdfArray fields)
                 {
                     foreach (var item in fields.Elements)
@@ -1119,23 +1127,32 @@ namespace PdfSharp.Pdf.IO
                 return new FieldLock(parameters.Elements.GetName("/Action"), names);
             }
 
-            // A name also covers the fields below it. An unknown action locks everything, the safe reading.
-            internal bool Locks(string fieldName)
+            // A name also covers the fields below it: the field's name and each part of it before a period are looked up,
+            // each lookup charged by its length. An unknown action locks everything, the safe reading.
+            internal bool Locks(string fieldName, PdfObjectWalker walker)
             {
-                // Without building name + "." for every field: a lock may name a field with a very long name.
-                bool listed = _names.Any(name => fieldName == name
-                                                 || (fieldName.Length > name.Length && fieldName[name.Length] == '.'
-                                                     && fieldName.StartsWith(name, StringComparison.Ordinal)));
+                bool listed = Listed(fieldName.Length);
+                for (int period = fieldName.IndexOf('.'); !listed && period >= 0 && period <= _longestName; period = fieldName.IndexOf('.', period + 1))
+                    listed = Listed(period);
                 return _action switch
                 {
                     "/Include" => listed,
                     "/Exclude" => !listed,
                     _ => true,
                 };
+
+                bool Listed(int length)
+                {
+                    if (_names.Count == 0 || length > _longestName)
+                        return false;
+                    walker.Step(1 + length / 64);
+                    return _names.Contains(length == fieldName.Length ? fieldName : fieldName.Substring(0, length));
+                }
             }
 
             readonly string _action;
-            readonly List<string> _names;
+            readonly HashSet<string> _names;
+            readonly int _longestName;
         }
 
         static readonly HashSet<string> FieldKeys = new(StringComparer.Ordinal) { "/V", "/AS", "/AP", "/I" };
