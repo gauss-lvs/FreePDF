@@ -455,7 +455,7 @@ namespace PdfSharp.Pdf.IO
         }
 
         // The form's /SigFlags may only gain SignaturesExist (1) and AppendOnly (2), which a new signature sets (ISO 32000-1
-        // Table 219). Clearing a flag, setting another or removing the entry is a change.
+        // Table 219). Clearing a flag or setting another is a change. A missing or null entry is 0, its default (7.3.9).
         void CheckSignatureFlags(Snapshot old, Snapshot now, PdfDictionary oldForm, PdfDictionary newForm)
         {
             var oldItem = oldForm.Elements[SignatureFlags];
@@ -465,14 +465,13 @@ namespace PdfSharp.Pdf.IO
             {
                 return;
             }
-            int? before = oldItem == null ? 0 : Integer(oldItem);
-            int? after = newItem == null ? null : Integer(newItem);
-            if (before is { } oldFlags && after is { } newFlags && (oldFlags & ~newFlags) == 0 && (newFlags & ~(oldFlags | 3)) == 0)
+            if (Flags(oldItem) is { } oldFlags && Flags(newItem) is { } newFlags && (oldFlags & ~newFlags) == 0 && (newFlags & ~(oldFlags | 3)) == 0)
                 return;
             throw Refusal("changing the signature flags of the interactive form (/SigFlags)");
 
-            static int? Integer(PdfItem item) => Resolve(item) switch
+            static int? Flags(PdfItem? item) => Resolve(item) switch
             {
+                null or PdfNull or PdfNullObject => 0,
                 PdfInteger integer => integer.Value,
                 PdfIntegerObject integer => integer.Value,
                 _ => null,
