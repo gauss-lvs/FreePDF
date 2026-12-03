@@ -1,6 +1,6 @@
 # FreePDF changelog
 
-## Unreleased
+## 7.19.0
 
 - New `PdfReaderOptions.MaxDecodedStreamBytes` (default 256 MiB): the most one operation decodes from a
   document's streams. It holds for a stream's `UnfilteredValue`, `TryUncompress`, `TryUnfilter` and
