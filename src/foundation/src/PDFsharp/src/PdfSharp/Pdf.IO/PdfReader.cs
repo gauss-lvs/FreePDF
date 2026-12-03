@@ -296,6 +296,7 @@ namespace PdfSharp.Pdf.IO
                 _document.State |= DocumentState.Imported;
                 _document.OpenMode = openMode;
                 _document.MaxDecodedStreamBytes = _options.MaxDecodedStreamBytes;
+                _document.SharedOpeningBudget = _options.SharedOpeningBudget;
 
                 try
                 {
@@ -496,6 +497,10 @@ namespace PdfSharp.Pdf.IO
                 FinalizeReferences();
 
                 RereadUnicodeStrings();
+
+                // Nothing is typed yet: the catalog and the pages are typed below.
+                if (_options.KeepParsedObjects)
+                    _document.ParsedObjects = PdfParsedObjects.Record(_document);
 
                 if (parser.RepairedCrossReferences)
                     _document.RepairedWhileReading = true;

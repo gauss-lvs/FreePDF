@@ -42,8 +42,11 @@ namespace PdfSharp.Pdf.Signatures
             if (file == null)
                 throw new ArgumentNullException(nameof(file));
             options ??= new PdfSignatureVerificationOptions();
-            using var document = Open(file, file.Length, options.Password);
-            var context = new Context(file, document, options, cancellationToken);
+            // The file and each earlier revision read on its own decode the same streams again: all of them together may
+            // decode four times what one opening may.
+            var budget = new Parser.SharedBudget(OpeningsPerVerification * Parser.StructuralBudget(file.Length));
+            using var document = Open(file, file.Length, options.Password, budget);
+            var context = new Context(file, document, options, budget, cancellationToken);
             try
             {
                 return await VerifyAllAsync(context, cancellationToken).ConfigureAwait(false);
@@ -133,29 +136,35 @@ namespace PdfSharp.Pdf.Signatures
             return results;
         }
 
-        // A file, or its first bytes, opened for reading only. Append mode, because writing an object to compare it (as the
-        // checks of later changes do) must not change it: in other modes a page gets a transparency group when written.
-        // Import mode for a file Append mode does not take.
-        static PdfDocument Open(byte[] file, int length, string? password)
+        const int OpeningsPerVerification = 4;
+
+        // A file, or its first bytes, opened for reading only, with its objects as parsed, on which later changes are
+        // compared. Append mode, which reads the file as an update would leave it; Import mode for a file Append mode does
+        // not take (the check of later changes then gives no answer), unless a limit refused it, which Import mode would
+        // only reach again.
+        static PdfDocument Open(byte[] file, int length, string? password, Parser.SharedBudget budget, bool keepParsedObjects = true)
         {
+            var options = new PdfReaderOptions { KeepParsedObjects = keepParsedObjects, SharedOpeningBudget = budget };
             try
             {
-                return PdfReader.Open(new MemoryStream(file, 0, length, false), password, PdfDocumentOpenMode.Append);
+                return PdfReader.Open(new MemoryStream(file, 0, length, false), password, PdfDocumentOpenMode.Append, options);
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+            catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException && !Parser.IsLimitExceeded(ex))
             {
                 // Whatever keeps a file from opening in Append mode (which prepares it for saving), read it as it is: a
                 // revision that cannot be read hides the signatures in it.
-                return PdfReader.Open(new MemoryStream(file, 0, length, false), password, PdfDocumentOpenMode.Import);
+                return PdfReader.Open(new MemoryStream(file, 0, length, false), password, PdfDocumentOpenMode.Import, options);
             }
         }
 
         sealed class Context
         {
-            internal Context(byte[] file, PdfDocument document, PdfSignatureVerificationOptions options, CancellationToken cancellationToken)
+            internal Context(byte[] file, PdfDocument document, PdfSignatureVerificationOptions options, Parser.SharedBudget budget,
+                CancellationToken cancellationToken)
             {
                 File = file;
                 Document = document;
+                Budget = budget;
                 Options = options;
                 CancellationToken = cancellationToken;
                 ValidationTime = options.ValidationTime ?? DateTimeOffset.UtcNow;
@@ -170,6 +179,8 @@ namespace PdfSharp.Pdf.Signatures
 
             internal byte[] File { get; }
             internal PdfDocument Document { get; }
+            // What the file and its revisions read on their own may decode while they are opened, together.
+            internal Parser.SharedBudget Budget { get; }
             internal PdfSignatureVerificationOptions Options { get; }
             internal CancellationToken CancellationToken { get; }
             internal DateTimeOffset ValidationTime { get; }
@@ -191,7 +202,7 @@ namespace PdfSharp.Pdf.Signatures
                 {
                     if (!RevisionEnds.Contains(end))
                         throw new InvalidOperationException("The signed bytes do not end at the end of a revision.");
-                    revision = Open(File, end, Options.Password);
+                    revision = Open(File, end, Options.Password, Budget);
                     Keep(end, revision);
                 }
                 return revision;
@@ -439,7 +450,7 @@ namespace PdfSharp.Pdf.Signatures
                 return null;
             try
             {
-                using var revision = Open(context.File, stampEnd, context.Options.Password);
+                using var revision = Open(context.File, stampEnd, context.Options.Password, context.Budget, keepParsedObjects: false);
                 return ReadDss(revision);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
@@ -580,11 +591,9 @@ namespace PdfSharp.Pdf.Signatures
                 return true;
             try
             {
-                if (context.Revision(end).Internals.GetObject(field.ObjectID) is not { } old || field.Value is not { } now)
-                    return false;
-                var before = PdfIncrementalUpdate.TryHash(context.Revision(end), old);
-                var after = PdfIncrementalUpdate.TryHash(context.Document, now);
-                return before != null && after != null && PdfIncrementalUpdate.Same(before, after);
+                // Compared as parsed: the same object in the revision and the file.
+                return context.Revision(end).ParsedObjects is { } before && context.Document.ParsedObjects is { } after
+                       && PdfParsedObjects.Same(before, after, field.ObjectID);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -1105,7 +1114,6 @@ namespace PdfSharp.Pdf.Signatures
         static (string? Forbidden, string? Unexpected, string? Problem) LaterChanges(Context context, int end)
         {
             var document = context.Document;
-            var revisionBytes = context.File.AsSpan(0, end).ToArray();
             PdfDocument revision;
             try
             {
@@ -1115,10 +1123,13 @@ namespace PdfSharp.Pdf.Signatures
             {
                 return (null, null, $"The signed revision cannot be read on its own: {ex.Message}");
             }
-            // Objects are compared by their written form, which is the file's only in Append mode: in Import mode writing a
-            // page adds what it lacks (a transparency group), and a removed entry would compare as unchanged.
-            if (revision.OpenMode != PdfDocumentOpenMode.Append || document.OpenMode != PdfDocumentOpenMode.Append)
+            // A file that opens only in Import mode was read with repairs, or with problems an update would not survive: what
+            // its revisions hold cannot be told apart reliably.
+            if (revision.OpenMode != PdfDocumentOpenMode.Append || document.OpenMode != PdfDocumentOpenMode.Append
+                || revision.ParsedObjects is not { } before || document.ParsedObjects is not { } after)
+            {
                 return (null, null, "Later changes cannot be compared reliably: the file or its signed revision does not open for comparison.");
+            }
             {
                 var permissions = PdfModificationPermissions.Read(revision);
                 if (permissions == null)
@@ -1126,26 +1137,12 @@ namespace PdfSharp.Pdf.Signatures
 
                 // A later trailer may point at another catalog or encryption dictionary, which no changed object shows.
                 string? replaced = null;
-                if (revision.Catalog.ObjectID != document.Catalog.ObjectID)
+                if (!SameTrailerEntry(before, after, PdfTrailer.Keys.Root))
                     replaced = "replacing the document catalog (trailer /Root)";
-                else if (!SameTrailerEntry(revision, document, "/Encrypt"))
+                else if (!SameTrailerEntry(before, after, PdfTrailer.Keys.Encrypt))
                     replaced = "replacing the encryption dictionary (trailer /Encrypt)";
 
-                var written = new List<PdfReference>();
-                foreach (var iref in document.IrefTable.TransitiveClosure(document.Trailer))
-                {
-                    if (iref.Value is not { } value)
-                        continue;
-                    if (revision.Internals.GetObject(iref.ObjectID) is not { } old)
-                    {
-                        written.Add(iref);
-                        continue;
-                    }
-                    var before = PdfIncrementalUpdate.TryHash(revision, old);
-                    var after = PdfIncrementalUpdate.TryHash(document, value);
-                    if (before == null || after == null || !PdfIncrementalUpdate.Same(before, after))
-                        written.Add(iref);
-                }
+                var (changed, added) = Changes(before, after);
 
                 if (replaced != null)
                     return permissions.LimitsChanges ? (replaced, null, null) : (null, replaced, null);
@@ -1159,7 +1156,7 @@ namespace PdfSharp.Pdf.Signatures
                     return (null, unexpected, null);
                 // Adding or changing an empty signature field is permitted, but one that shows something can cover what
                 // was signed: every such widget on the pages whose dictionary, parents or appearance changed counts.
-                if (ChangedEmptySignatureWidget(document, written) is { } widgetChange)
+                if (ChangedEmptySignatureWidget(document, after, [.. changed, .. added]) is { } widgetChange)
                     return (null, widgetChange, null);
                 return (null, null, null);
 
@@ -1167,7 +1164,7 @@ namespace PdfSharp.Pdf.Signatures
                 {
                     try
                     {
-                        rules.Check(document, revisionBytes, written, context.Options.Password);
+                        rules.CheckParsed(revision, document, changed);
                         return null;
                     }
                     catch (InvalidOperationException ex) when (ex.Data[PdfModificationPermissions.RefusedChangeKey] is string refused)
@@ -1178,16 +1175,48 @@ namespace PdfSharp.Pdf.Signatures
             }
         }
 
+        // Compared as parsed, the objects of the signed revision that the file holds otherwise, or no longer has while it
+        // still refers to them (changed), and the objects the later revisions add (added). Every object the trailer reaches
+        // in either of them counts; an object nothing refers to is no part of the document.
+        static (List<PdfObjectID> Changed, List<PdfObjectID> Added) Changes(PdfParsedObjects before, PdfParsedObjects after)
+        {
+            var reachedBefore = before.Reachable();
+            var reachedAfter = after.Reachable();
+            var changed = new List<PdfObjectID>();
+            var added = new List<PdfObjectID>();
+            foreach (var id in reachedBefore.Union(reachedAfter).OrderBy(id => id.ObjectNumber).ThenBy(id => id.GenerationNumber))
+            {
+                bool inBefore = before.Get(id) != null, inAfter = after.Get(id) != null;
+                if (!inBefore)
+                {
+                    if (inAfter)
+                        added.Add(id);
+                }
+                else if (!inAfter)
+                {
+                    if (reachedAfter.Contains(id))
+                        changed.Add(id);
+                }
+                else if (!PdfParsedObjects.Same(before, after, id))
+                    changed.Add(id);
+            }
+            return (changed, added);
+        }
+
         // A visible widget of a signature field without a signature (field type and value inherited through /Parent, ISO
         // 32000-1 12.7.3.1) that a later update added or changed: its dictionary, its parents, or anything its appearance
-        // or appearance characteristics refer to.
-        static string? ChangedEmptySignatureWidget(PdfDocument document, List<PdfReference> written)
+        // or appearance characteristics refer to. Read as parsed; the reader's page list says which objects are pages.
+        static string? ChangedEmptySignatureWidget(PdfDocument document, PdfParsedObjects parsed, List<PdfObjectID> written)
         {
-            var changed = new HashSet<PdfObjectID>(written.Select(r => r.ObjectID));
+            var changed = new HashSet<PdfObjectID>(written);
             for (int index = 0; index < document.PageCount; index++)
             {
-                if (Resolve(document.Pages[index].Elements["/Annots"]) is not PdfArray annotations)
+                var page = document.Pages[index];
+                if (page.Reference == null || parsed.Get(page.ObjectID) is not PdfDictionary parsedPage
+                    || Resolve(parsedPage.Elements["/Annots"]) is not PdfArray annotations)
+                {
                     continue;
+                }
                 foreach (var item in annotations.Elements)
                 {
                     if (Resolve(item) is not PdfDictionary widget || !IsVisibleEmptySignatureWidget(widget))
@@ -1313,18 +1342,17 @@ namespace PdfSharp.Pdf.Signatures
             _ => null,
         };
 
-        // A trailer entry is the same object (by reference) or the same direct dictionary (by its written form).
-        static bool SameTrailerEntry(PdfDocument revision, PdfDocument document, string key)
+        // A trailer entry as parsed is the same object (by reference) or the same direct value (by its written form).
+        static bool SameTrailerEntry(PdfParsedObjects revision, PdfParsedObjects document, string key)
         {
             var before = revision.Trailer.Elements[key];
             var after = document.Trailer.Elements[key];
             if (before is PdfReference || after is PdfReference)
                 return (before as PdfReference)?.ObjectID == (after as PdfReference)?.ObjectID;
-            if (before is PdfObject oldObject && after is PdfObject newObject)
+            if (before != null && after != null)
             {
-                var a = PdfIncrementalUpdate.TryHash(revision, oldObject);
-                var b = PdfIncrementalUpdate.TryHash(document, newObject);
-                return a != null && b != null && PdfIncrementalUpdate.Same(a, b);
+                return PdfIncrementalUpdate.Same(PdfParsedObjects.Serialize(revision.Document, before),
+                    PdfParsedObjects.Serialize(document.Document, after));
             }
             return before == null && after == null;
         }
@@ -1351,7 +1379,7 @@ namespace PdfSharp.Pdf.Signatures
                 try
                 {
                     // One revision at a time: kept only when a removed signature's dictionary lives in it.
-                    revision = Open(context.File, end, context.Options.Password);
+                    revision = Open(context.File, end, context.Options.Password, context.Budget);
                     foreach (var signature in Signatures(revision, limit))
                     {
                         if (known.Add(Key(signature)))

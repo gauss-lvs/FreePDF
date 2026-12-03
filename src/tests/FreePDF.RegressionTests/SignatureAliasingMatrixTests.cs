@@ -321,33 +321,29 @@ public class SignatureAliasingMatrixTests
 
     static bool Any(Kind _) => true;
     static bool DictionaryLike(Kind kind) => kind is Kind.Dictionary or Kind.Stream;
-    // The reader refuses a file whose widget has an array as an appearance, so such a file gets no verdict at all.
-    static bool NotArray(Kind kind) => kind != Kind.Array;
 
     // Cells this builder cannot make: signing adds its widget to the page's /Annots, which here is the /Kids array, and
     // the reader refuses a widget in the page tree. SignatureVerifierTests has that pair with an invisible signature
     // (A_kids_array_that_is_also_an_annots_array_keeps_the_page_order).
     static readonly HashSet<(string Slot, string Role)> NotBuildable = [("page tree /Kids", "the /Annots array")];
 
-    // Cells where the signature stays Valid in 7.10.1: a documented limit for files crafted before signing
-    // (docs/support-policy.md). A cell that is refused later must leave this list, and no other cell may join it.
-    // - An array that is a page's /MediaBox and also its /Annots: a change to the box is not seen under any level.
-    // - A bookmark that a text widget also lists as an appearance: a change to it is refused under P=1, and passes as a
-    //   field's appearance from P=2 on, although the catalog reaches the bookmark through /Outlines.
-    static readonly HashSet<(string Slot, string Role, string Level)> KnownLeaks =
-    [
-        ("page /MediaBox", "the /Annots array", "P=1"),
-        ("page /MediaBox", "the /Annots array", "P=2"),
-        ("page /MediaBox", "the /Annots array", "P=3"),
-        ("page /MediaBox", "the /Annots array", "approval"),
-        ("bookmark", "widget /AP", "P=2"),
-        ("bookmark", "widget /AP", "P=3"),
-        ("bookmark", "widget /AP", "approval"),
-    ];
+    // Pairs that FreePDF's signer does not keep: signing rewrites the shared object, so the signed file no longer has the
+    // pair and the update shows nothing. A page's /Annots array loses what is not an annotation (here the box's numbers),
+    // and the catalog of a file whose bookmark is also a widget's appearance gets a new, empty /Outlines. These files
+    // are signed by hand instead, as another signer would sign them, with every object of the file left as it is.
+    static readonly HashSet<(string Slot, string Role)> SignedByHand = [("page /MediaBox", "the /Annots array"), ("bookmark", "widget /AP")];
+
+    // Cells where the signature stays Valid: none since 7.19.0, which judges the file as parsed. 7.10.1 to 7.18.1 listed
+    // seven, with files that FreePDF signed: an array that is a page's /MediaBox and also its /Annots (under every level),
+    // and a bookmark that a widget also lists as an appearance (from P=2 on). Signed by hand, the first is a gap of
+    // 7.18.1, which read the page's box as typed; the second is refused by 7.18.1 too, the signer had dropped the bookmarks.
+    static readonly HashSet<(string Slot, string Role, string Level)> KnownLeaks = [];
 
     static readonly Role[] Roles =
     [
-        new("widget /AP", 2, NotArray, "",
+        // Since 7.18.0 the reader opens a file whose widget appearance, /Info or /Metadata is of another kind (an array, a
+        // number), so those roles take every kind.
+        new("widget /AP", 2, Any, "",
             (d, target) =>
             {
                 int widget = d.Add($"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [300 300 400 350] /P 3 0 R /AP << /N {d.Add(EmptyForm)} 0 R /R {target} 0 R >> >>");
@@ -360,9 +356,8 @@ public class SignatureAliasingMatrixTests
             (d, target) => d.Annotations.Add(d.Add(
                 $"<< /Type /Annot /Subtype /Stamp /Rect [300 300 400 350] /P 3 0 R /AP << /N {d.Add(EmptyForm)} 0 R /R {target} 0 R >> >>")),
             Kind.Stream),
-        // The reader refuses a file whose /Info or /Metadata is an array or a number.
-        new("trailer /Info", 2, DictionaryLike, "", (d, target) => d.Trailer = $"/Info {target} 0 R", Kind.Dictionary),
-        new("catalog /Metadata", 2, DictionaryLike, "", (d, target) => d.Catalog["/Metadata"] = $"{target} 0 R", Kind.Stream),
+        new("trailer /Info", 2, Any, "", (d, target) => d.Trailer = $"/Info {target} 0 R", Kind.Dictionary),
+        new("catalog /Metadata", 2, Any, "", (d, target) => d.Catalog["/Metadata"] = $"{target} 0 R", Kind.Stream),
         new("DSS /Certs", 1, Any, "", (d, target) => d.Catalog["/DSS"] = $"<< /Certs [{target} 0 R] >>", Kind.Stream),
         new("DSS /VRI", 1, Any, "", (d, target) => d.Catalog["/DSS"] = $"<< /VRI {target} 0 R >>", Kind.Dictionary),
         new("annotation in /Annots", 3, DictionaryLike, "/Subtype /Stamp /Rect [0 0 0 0]", (d, target) => d.Annotations.Add(target), Kind.Dictionary),
@@ -425,7 +420,7 @@ public class SignatureAliasingMatrixTests
             var doc = new Doc();
             target = slot.Setup(doc, role.Extra);
             role.Attach(doc, target);
-            signed = Sign(doc.Build(), level);
+            signed = SignedByHand.Contains((slot.Name, role.Name)) ? SignByHand(doc, level) : Sign(doc.Build(), level);
             var before = await PdfSignatureVerifier.VerifyAsync(signed, options);
             if (before.Count != 1 || before[0].Status != PdfSignatureStatus.Valid)
             {
@@ -511,6 +506,47 @@ public class SignatureAliasingMatrixTests
         using var output = new MemoryStream();
         document.Save(output);
         return output.ToArray();
+    }
+
+    // The file and a signing revision written by hand: a signature field (not on a page, so that no page's /Annots
+    // changes), the form, and for a certification /Perms; nothing else of the file is written again. The signature is
+    // adbe.pkcs7.detached over the /ByteRange.
+    static byte[] SignByHand(Doc doc, PdfCertificationLevel? certification)
+    {
+        if (doc.Catalog.ContainsKey("/AcroForm"))
+            throw new NotSupportedException("A file with a form of its own is signed by FreePDF.");
+        var pdf = doc.Build();
+        int signature = Size(pdf), field = signature + 1;
+        var catalog = new StringBuilder("<< /Type /Catalog /Pages 2 0 R");
+        foreach (var pair in doc.Catalog)
+            catalog.Append($" {pair.Key} {pair.Value}");
+        catalog.Append($" /AcroForm << /Fields [{Doc.Refs([.. doc.Fields, field])}] /SigFlags 3 >>");
+        if (certification != null)
+            catalog.Append($" /Perms << /DocMDP {signature} 0 R >>");
+        catalog.Append(" >>");
+        var reference = certification == null
+            ? ""
+            : $" /Reference [<< /Type /SigRef /TransformMethod /DocMDP /TransformParams << /Type /TransformParams /P {(int)certification} /V /1.2 >> >>]";
+        const string Range = "/ByteRange [0 0000000000 0000000000 0000000000]";
+        string contents = new('0', 8192);
+        var update = AppendUpdate(pdf,
+        [
+            (1, catalog.ToString()),
+            (signature, $"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /M (D:20261203120000Z){reference} {Range} /Contents <{contents}> >>"),
+            (field, $"<< /Type /Annot /Subtype /Widget /FT /Sig /T (Signature1) /V {signature} 0 R /F 132 /Rect [0 0 0 0] /P 3 0 R >>"),
+        ]);
+        var text = Latin1(update);
+        int rangeAt = text.LastIndexOf(Range, StringComparison.Ordinal);
+        int start = text.LastIndexOf("/Contents <", StringComparison.Ordinal) + "/Contents ".Length;
+        int end = start + contents.Length + 2;
+        var range = $"/ByteRange [0 {start,10} {end,10} {update.Length - end,10}]";
+        Encoding.ASCII.GetBytes(range).CopyTo(update, rangeAt);
+        var cms = new System.Security.Cryptography.Pkcs.SignedCms(
+            new System.Security.Cryptography.Pkcs.ContentInfo([.. update.Take(start), .. update.Skip(end)]), detached: true);
+        cms.ComputeSignature(new System.Security.Cryptography.Pkcs.CmsSigner(Certificate.Value) { DigestAlgorithm = new Oid("2.16.840.1.101.3.4.2.1") }, true);
+        var hex = Convert.ToHexString(cms.Encode());
+        Encoding.ASCII.GetBytes(hex).CopyTo(update, start + 1);
+        return update;
     }
 
     static int Size(byte[] pdf) => int.Parse(Regex.Matches(Latin1(pdf), @"/Size\s+(\d+)").Cast<Match>().Last().Groups[1].Value);

@@ -140,5 +140,17 @@ namespace PdfSharp.Pdf.IO
         /// its time limit.
         /// </summary>
         internal ReadInterrupt? Interrupt { get; set; }
+
+        /// <summary>
+        /// Keeps a copy of the objects as parsed, before they are typed, in <see cref="PdfDocument.ParsedObjects"/>
+        /// (FreePDF). The signature verifier compares revisions on it.
+        /// </summary>
+        internal bool KeepParsedObjects { get; set; }
+
+        /// <summary>
+        /// A budget for the streams decoded while the file is opened that this opening shares with others (FreePDF): the
+        /// signature verifier opens a file and each of its earlier revisions against one. Null: this opening's own only.
+        /// </summary>
+        internal Parser.SharedBudget? SharedOpeningBudget { get; set; }
     }
 }

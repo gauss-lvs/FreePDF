@@ -926,7 +926,18 @@ namespace PdfSharp.Pdf.IO
         // MaxStructuralStream bytes, and all of a file's together to at most StructuralBudget, so that a few kilobytes of
         // Flate (or several Flate filters in a row) cannot inflate to gigabytes.
         internal const long MaxStructuralStream = 64L * 1024 * 1024;
-        static long StructuralBudget(PdfDocument? document) => Math.Max(256L * 1024 * 1024, 64L * Math.Max(0L, document?.FileSize ?? 0));
+        static long StructuralBudget(PdfDocument? document) => StructuralBudget(document?.FileSize ?? 0);
+        internal static long StructuralBudget(long fileSize) => Math.Max(256L * 1024 * 1024, 64L * Math.Max(0L, fileSize));
+
+        /// <summary>
+        /// What several openings decode together (FreePDF): the signature verifier opens a file and each of its earlier
+        /// revisions, which decode the same streams again. Each opening also keeps its own budget.
+        /// </summary>
+        internal sealed class SharedBudget(long limit)
+        {
+            internal long Limit { get; } = limit;
+            internal long Spent { get; set; }
+        }
 
         /// <summary>
         /// The decoded data of a cross-reference or object stream, within the limits of <see cref="DecodeWhileOpening"/>.
@@ -952,6 +963,16 @@ namespace PdfSharp.Pdf.IO
             long left = budget - (opening ? document!.DecodedWhileOpening : 0);
             if (left <= 0)
                 throw LimitExceeded($"The streams that are decoded while the file is opened decode to more than {budget} bytes.");
+            var shared = opening ? document!.SharedOpeningBudget : null;
+            if (shared != null)
+            {
+                if (shared.Limit - shared.Spent <= 0)
+                {
+                    throw LimitExceeded($"The streams that are decoded while the file and its revisions are opened decode to more " +
+                        $"than {shared.Limit} bytes together.");
+                }
+                left = Math.Min(left, shared.Limit - shared.Spent);
+            }
             // Every filter stage counts, also bytes a predictor then drops: otherwise a stream could inflate a lot and
             // charge nothing.
             var limit = new Filters.DecodeLimit(MaxStructuralStream, left);
@@ -963,6 +984,8 @@ namespace PdfSharp.Pdf.IO
             {
                 if (opening)
                     document!.DecodedWhileOpening += limit.Spent;
+                if (shared != null)
+                    shared.Spent += limit.Spent;
             }
         }
 

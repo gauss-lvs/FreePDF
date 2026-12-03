@@ -42,7 +42,7 @@ namespace PdfSharp.Pdf.IO
             }
 
             // Signed signature fields: the FieldMDP and DocMDP references of their signatures, and their locks.
-            foreach (var field in Fields(document, names: false))
+            foreach (var field in Fields(document.Catalog, names: false))
             {
                 if (!IsSigned(field, out var signature))
                     continue;
@@ -139,12 +139,29 @@ namespace PdfSharp.Pdf.IO
         /// <param name="password">The password the document was opened with, if it is encrypted.</param>
         internal void Check(PdfDocument document, byte[] original, IReadOnlyCollection<PdfReference> written, string? password)
         {
+            using var before = PdfReader.Open(new MemoryStream(original, false), password, PdfDocumentOpenMode.Import);
+            Check(View.Typed(before), View.Typed(document), written.Select(reference => reference.ObjectID));
+        }
+
+        /// <summary>
+        /// For the signature verifier: throws InvalidOperationException if a later revision changes more than the
+        /// signatures of the signed revision permit. Both documents were read with their objects as parsed
+        /// (<see cref="PdfReaderOptions.KeepParsedObjects"/>), which the rules compare and walk; the typed documents only
+        /// say which objects are pages.
+        /// </summary>
+        /// <param name="revision">The signed revision.</param>
+        /// <param name="document">The file with the later revisions.</param>
+        /// <param name="changed">The objects of the signed revision that differ in the file, also those it no longer has.</param>
+        internal void CheckParsed(PdfDocument revision, PdfDocument document, IEnumerable<PdfObjectID> changed)
+            => Check(View.Parsed(revision), View.Parsed(document), changed);
+
+        void Check(View before, View after, IEnumerable<PdfObjectID> changed)
+        {
             // FreePDF 7.10: at P=1 an update may still add validation data (DSS) and document time-stamps, which
             // ISO 32000-2 12.8.4.3 and 12.8.5 and ETSI EN 319 142-1 (B-LT, B-LTA) add after the signatures; the rules
             // below allow nothing else at P=1.
-            using var before = PdfReader.Open(new MemoryStream(original, false), password, PdfDocumentOpenMode.Import);
             var old = new Snapshot(before, forExemptions: true);
-            var now = new Snapshot(document, forExemptions: false);
+            var now = new Snapshot(after, forExemptions: false);
 
             // Signed signature fields and locked fields cannot change at all: the field, the fields above it, its
             // widgets and their appearances. Nor can they be removed from the form or their pages.
@@ -152,14 +169,15 @@ namespace PdfSharp.Pdf.IO
             // The trailer is reached by no object: a new or replaced document information dictionary is checked here.
             if (Restricted && now.Info != old.Info)
                 Need(2, "adding or replacing the document information");
-            foreach (var iref in written)
+            foreach (var id in changed)
             {
                 // A new object is reached only through changes to objects of the file, which are checked here.
-                if (before.Internals.GetObject(iref.ObjectID) is not { } oldObject)
+                if (before.Get(id) is not { } oldObject)
                     continue;
-                if (protectedObjects.TryGetValue(iref.ObjectID, out var reason))
+                if (protectedObjects.TryGetValue(id, out var reason))
                     throw ProtectionRefusal($"changing {reason}");
-                CheckChange(iref.ObjectID, oldObject, iref.Value, old, now);
+                // Null when the update removes an object that the document still refers to.
+                CheckChange(id, oldObject, after.Get(id), old, now);
             }
             // They also keep their place: the same name in the field tree and their widgets on the same page.
             foreach (var pair in protectedNodes)
@@ -273,7 +291,7 @@ namespace PdfSharp.Pdf.IO
             return result;
         }
 
-        void CheckChange(PdfObjectID id, PdfObject oldObject, PdfObject newObject, Snapshot old, Snapshot now)
+        void CheckChange(PdfObjectID id, PdfObject oldObject, PdfObject? newObject, Snapshot old, Snapshot now)
         {
             // Without a certification, only the protected objects are restricted.
             if (!Restricted)
@@ -333,8 +351,8 @@ namespace PdfSharp.Pdf.IO
                 // An indirect /Annots array that keeps its object is checked when that object is written.
                 if (ChangedKeys(old, now, oldObject, newObject).Contains("/Annots"))
                 {
-                    CheckAnnotations(old, now, Resolve(((PdfDictionary)oldObject).Elements["/Annots"]) as PdfArray,
-                        Resolve(((PdfDictionary)newObject).Elements["/Annots"]) as PdfArray, description);
+                    CheckAnnotations(old, now, Resolve((oldObject as PdfDictionary)?.Elements["/Annots"]) as PdfArray,
+                        Resolve((newObject as PdfDictionary)?.Elements["/Annots"]) as PdfArray, description);
                 }
                 return;
             }
@@ -426,6 +444,7 @@ namespace PdfSharp.Pdf.IO
         void CheckForm(Snapshot old, Snapshot now, PdfDictionary oldForm, PdfDictionary newForm)
         {
             CheckKeys(old, now, oldForm, newForm, "the interactive form (AcroForm)", _permission == 1 ? FormKeysAtP1 : FormKeys);
+            CheckSignatureFlags(old, now, oldForm, newForm);
             var oldFields = oldForm.Elements[PdfAcroFormKeys.Fields];
             if (oldFields is PdfReference { ObjectID: var fieldArray } && fieldArray == old.FieldArray
                 && newForm.Elements[PdfAcroFormKeys.Fields] is PdfReference { ObjectID: var same } && same == fieldArray)
@@ -434,6 +453,32 @@ namespace PdfSharp.Pdf.IO
             }
             CheckFieldArray(old, now, Resolve(oldFields) as PdfArray, Resolve(newForm.Elements[PdfAcroFormKeys.Fields]) as PdfArray);
         }
+
+        // The form's /SigFlags may only gain SignaturesExist (1) and AppendOnly (2), which a new signature sets (ISO 32000-1
+        // Table 219). Clearing a flag or setting another is a change. A missing or null entry is 0, its default (7.3.9).
+        void CheckSignatureFlags(Snapshot old, Snapshot now, PdfDictionary oldForm, PdfDictionary newForm)
+        {
+            var oldItem = oldForm.Elements[SignatureFlags];
+            var newItem = newForm.Elements[SignatureFlags];
+            if (oldItem == null && newItem == null
+                || oldItem != null && newItem != null && Same(Serialize(old.View.Document, oldItem), Serialize(now.View.Document, newItem)))
+            {
+                return;
+            }
+            if (Flags(oldItem) is { } oldFlags && Flags(newItem) is { } newFlags && (oldFlags & ~newFlags) == 0 && (newFlags & ~(oldFlags | 3)) == 0)
+                return;
+            throw Refusal("changing the signature flags of the interactive form (/SigFlags)");
+
+            static int? Flags(PdfItem? item) => Resolve(item) switch
+            {
+                null or PdfNull or PdfNullObject => 0,
+                PdfInteger integer => integer.Value,
+                PdfIntegerObject integer => integer.Value,
+                _ => null,
+            };
+        }
+
+        const string SignatureFlags = "/SigFlags";
 
         // The form's fields may only gain new signature fields.
         void CheckFieldArray(Snapshot old, Snapshot now, PdfArray? oldFields, PdfArray? newFields)
@@ -499,7 +544,7 @@ namespace PdfSharp.Pdf.IO
         {
             if (item is PdfReference reference)
             {
-                if (old.Document.Internals.GetObject(reference.ObjectID) != null)
+                if (old.View.Get(reference.ObjectID) != null)
                     return false;
                 return now.Fields.TryGetValue(reference.ObjectID, out var field) && field.Type == "/Sig";
             }
@@ -577,28 +622,34 @@ namespace PdfSharp.Pdf.IO
             return numbers[0] == numbers[2] || numbers[1] == numbers[3];
         }
 
-        void CheckKeys(Snapshot old, Snapshot now, PdfObject oldObject, PdfObject newObject, string description, HashSet<string> allowed)
+        void CheckKeys(Snapshot old, Snapshot now, PdfObject oldObject, PdfObject? newObject, string description, HashSet<string> allowed)
         {
             var changed = ChangedKeys(old, now, oldObject, newObject).Where(key => !allowed.Contains(key)).ToList();
             if (changed.Count > 0)
                 throw Refusal($"changing {description}: {string.Join(", ", changed)}");
         }
 
-        // The keys whose values differ, or "stream data" when a stream's data differs.
-        static List<string> ChangedKeys(Snapshot old, Snapshot now, PdfObject oldObject, PdfObject newObject)
+        // The keys whose values differ, or "stream data" when a stream's data differs; "its removal" when the update
+        // removes an object the document still refers to.
+        static List<string> ChangedKeys(Snapshot old, Snapshot now, PdfObject oldObject, PdfObject? newObject)
         {
             var result = new List<string>();
+            if (newObject == null)
+            {
+                result.Add("its removal");
+                return result;
+            }
             if (oldObject is PdfDictionary oldDictionary && newObject is PdfDictionary newDictionary)
             {
                 foreach (var key in oldDictionary.Elements.Keys.Union(newDictionary.Elements.Keys).OrderBy(key => key, StringComparer.Ordinal))
                 {
                     var oldValue = oldDictionary.Elements[key];
                     var newValue = newDictionary.Elements[key];
-                    if (oldValue == null || newValue == null || !Same(Serialize(old.Document, oldValue), Serialize(now.Document, newValue)))
+                    if (oldValue == null || newValue == null || !Same(Serialize(old.View.Document, oldValue), Serialize(now.View.Document, newValue)))
                         result.Add(key);
                 }
-                var oldData = oldDictionary.Stream?.Value;
-                var newData = newDictionary.Stream?.Value;
+                var oldData = old.View.StreamData(oldDictionary);
+                var newData = now.View.StreamData(newDictionary);
                 if (oldData != null || newData != null)
                 {
                     if (oldData == null || newData == null || !Same(oldData, newData))
@@ -606,7 +657,7 @@ namespace PdfSharp.Pdf.IO
                 }
                 return result;
             }
-            if (!Same(Serialize(old.Document, oldObject), Serialize(now.Document, newObject)))
+            if (!Same(Serialize(old.View.Document, oldObject), Serialize(now.View.Document, newObject)))
                 result.Add("its content");
             return result;
         }
@@ -703,9 +754,9 @@ namespace PdfSharp.Pdf.IO
         // Every node of the form's field tree with its fully qualified name and its field type, which kids inherit. Without
         // names, every name is "" and none is refused for its length: reading the rules needs no names, and every file opened
         // in Append mode reads them, signed or not.
-        static IEnumerable<FieldNode> Fields(PdfDocument document, bool names = true)
+        static IEnumerable<FieldNode> Fields(PdfDictionary catalog, bool names = true)
         {
-            var form = Resolve(document.Catalog.Elements[PdfCatalog.Keys.AcroForm]) as PdfDictionary;
+            var form = Resolve(catalog.Elements[PdfCatalog.Keys.AcroForm]) as PdfDictionary;
             if (Resolve(form?.Elements[PdfAcroFormKeys.Fields]) is not PdfArray fields)
                 yield break;
             var visited = new HashSet<PdfObjectID>();
@@ -747,14 +798,15 @@ namespace PdfSharp.Pdf.IO
         /// The catalog, the pages as the reader found them, and the page-tree nodes above them: what they are follows from
         /// where they are, not from a /Type a dictionary gives itself, nor from /Kids on a page.
         /// </summary>
-        internal static HashSet<PdfObjectID> StructureIDs(PdfDocument document)
+        static HashSet<PdfObjectID> StructureIDs(View view)
         {
             var result = new HashSet<PdfObjectID>();
-            if (document.Catalog.Reference != null)
-                result.Add(document.Catalog.ObjectID);
-            for (int index = 0; index < document.PageCount && result.Count < MaxStructureNodes; index++)
+            if (view.Catalog.Reference != null)
+                result.Add(view.Catalog.ObjectID);
+            for (int index = 0; index < view.Pages.Count && result.Count < MaxStructureNodes; index++)
             {
-                var page = document.Pages[index];
+                if (view.Pages[index] is not { } page)
+                    continue;
                 if (page.Reference != null)
                     result.Add(page.ObjectID);
                 // The nodes above it, each once, with their /Kids when that is an array object of its own.
@@ -773,24 +825,24 @@ namespace PdfSharp.Pdf.IO
         sealed class Snapshot
         {
             // forExemptions: the snapshot before the update, whose objects the exemptions are given to.
-            internal Snapshot(PdfDocument document, bool forExemptions)
+            internal Snapshot(View view, bool forExemptions)
             {
-                Document = document;
-                Catalog = document.Catalog.ObjectID;
-                Structure = StructureIDs(document);
-                Info = (document.Trailer.Elements[PdfTrailer.Keys.Info] as PdfReference)?.ObjectID;
-                Metadata = (document.Catalog.Elements[PdfCatalog.Keys.Metadata] as PdfReference)?.ObjectID;
-                CollectDss(document.Catalog.Elements["/DSS"]);
+                View = view;
+                Catalog = view.Catalog.ObjectID;
+                Structure = StructureIDs(view);
+                Info = (view.Trailer.Elements[PdfTrailer.Keys.Info] as PdfReference)?.ObjectID;
+                Metadata = (view.Catalog.Elements[PdfCatalog.Keys.Metadata] as PdfReference)?.ObjectID;
+                CollectDss(view.Catalog.Elements["/DSS"]);
                 // An object the document also reaches without the DSS (a page's content, a field) is not validation
                 // data, whatever the DSS refers to.
                 var catalog = Catalog;
                 if (DssObjects.Count > 0)
-                    DssObjects.ExceptWith(ReachableWithout(document, (dictionary, key) => key == "/DSS" && dictionary.Reference?.ObjectID == catalog));
-                var formItem = document.Catalog.Elements[PdfCatalog.Keys.AcroForm];
+                    DssObjects.ExceptWith(ReachableWithout(view, (dictionary, key) => key == "/DSS" && dictionary.Reference?.ObjectID == catalog));
+                var formItem = view.Catalog.Elements[PdfCatalog.Keys.AcroForm];
                 Form = (formItem as PdfReference)?.ObjectID;
                 FieldArray = ((Resolve(formItem) as PdfDictionary)?.Elements[PdfAcroFormKeys.Fields] as PdfReference)?.ObjectID;
 
-                foreach (var field in Fields(document))
+                foreach (var field in Fields(view.Catalog))
                 {
                     if (field.Reference != null)
                         Fields[field.Reference.ObjectID] = field;
@@ -808,9 +860,10 @@ namespace PdfSharp.Pdf.IO
                     }
                 }
 
-                for (int index = 0; index < document.PageCount; index++)
+                for (int index = 0; index < view.Pages.Count; index++)
                 {
-                    var page = document.Pages[index];
+                    if (view.Pages[index] is not { } page)
+                        continue;
                     if (page.Reference != null)
                         Pages[page.ObjectID] = index;
                     CollectPageObjects(page);
@@ -835,7 +888,7 @@ namespace PdfSharp.Pdf.IO
                 var shown = new Stack<PdfItem>();
                 foreach (var key in new[] { "/OCProperties", "/OutputIntents" })
                 {
-                    if (document.Catalog.Elements[key] is { } value)
+                    if (view.Catalog.Elements[key] is { } value)
                         shown.Push(value);
                 }
                 CollectDrawn(shown);
@@ -848,13 +901,13 @@ namespace PdfSharp.Pdf.IO
                 // exemption must not cover, and its change falls under the other rules.
                 if (Appearances.Count > 0)
                 {
-                    Appearances.ExceptWith(ReachableWithout(document,
+                    Appearances.ExceptWith(ReachableWithout(view,
                         (dictionary, key) => key == "/AP" && AnnotationSubtype(dictionary) == "/Widget"));
                 }
                 if (AnnotationAppearances.Count > 0)
                 {
                     AnnotationAppearancesOnly.UnionWith(AnnotationAppearances.Keys);
-                    AnnotationAppearancesOnly.ExceptWith(ReachableWithout(document,
+                    AnnotationAppearancesOnly.ExceptWith(ReachableWithout(view,
                         (dictionary, key) => key == "/AP" && AnnotationSubtype(dictionary) is { } subtype && subtype != "/Widget"));
                 }
                 if (AnnotationArrays.Count > 0 || Annotations.Values.Any(annotation => !annotation.IsWidget))
@@ -862,16 +915,16 @@ namespace PdfSharp.Pdf.IO
                     // Left out: the pages' /Annots, and the structure tree's references to annotations (an object
                     // reference's /Obj), which show nothing. The structure tree itself is walked: its root may also lie
                     // in /Annots.
-                    var otherwise = ReachableWithout(document, (dictionary, key) =>
+                    var otherwise = ReachableWithout(view, (dictionary, key) =>
                         key == "/Annots" && dictionary.Reference is { } reference && Pages.ContainsKey(reference.ObjectID)
                         || key == "/Obj" && NameValue(dictionary.Elements["/Type"]) is null or "/OBJR");
                     AnnotationsReachedOtherwise.UnionWith(Annotations.Keys.Where(otherwise.Contains));
                     AnnotationsReachedOtherwise.UnionWith(AnnotationArrays.Keys.Where(otherwise.Contains));
                 }
-                var trailer = document.Trailer;
-                InfoOnly = Info is { } info && !ReachableWithout(document, (dictionary, key) => key == "/Info" && ReferenceEquals(dictionary, trailer)).Contains(info);
+                var trailer = view.Trailer;
+                InfoOnly = Info is { } info && !ReachableWithout(view, (dictionary, key) => key == "/Info" && ReferenceEquals(dictionary, trailer)).Contains(info);
                 MetadataOnly = Metadata is { } metadata
-                               && !ReachableWithout(document, (dictionary, key) => key == "/Metadata" && dictionary.Reference?.ObjectID == catalog).Contains(metadata);
+                               && !ReachableWithout(view, (dictionary, key) => key == "/Metadata" && dictionary.Reference?.ObjectID == catalog).Contains(metadata);
             }
 
             // What AnnotationAppearances holds that the document reaches only through annotations' appearances.
@@ -889,11 +942,11 @@ namespace PdfSharp.Pdf.IO
                 => dictionary.Elements.ContainsKey("/Rect") ? NameValue(dictionary.Elements["/Subtype"]) : null;
 
             // The indirect objects reachable from the trailer when the walk leaves out the entries `skip` names.
-            static HashSet<PdfObjectID> ReachableWithout(PdfDocument document, Func<PdfDictionary, string, bool> skip)
+            static HashSet<PdfObjectID> ReachableWithout(View view, Func<PdfDictionary, string, bool> skip)
             {
                 var result = new HashSet<PdfObjectID>();
                 var pending = new Stack<PdfItem>();
-                pending.Push(document.Trailer);
+                pending.Push(view.Trailer);
                 while (pending.Count > 0)
                 {
                     var current = pending.Pop();
@@ -920,7 +973,7 @@ namespace PdfSharp.Pdf.IO
                 return result;
             }
 
-            internal PdfDocument Document { get; }
+            internal View View { get; }
             internal PdfObjectID Catalog { get; }
             internal PdfObjectID? Info { get; }
             internal PdfObjectID? Metadata { get; }
@@ -982,7 +1035,7 @@ namespace PdfSharp.Pdf.IO
             internal bool PageObjectsIncomplete { get; private set; }
             const int MaxPageObjects = 1_000_000;
 
-            void CollectPageObjects(PdfPage page)
+            void CollectPageObjects(PdfDictionary page)
             {
                 var pending = new Stack<PdfItem>();
                 // Every entry of the page but its place in the document and what it does rather than shows: its content,
@@ -1119,6 +1172,60 @@ namespace PdfSharp.Pdf.IO
                     }
                 }
             }
+        }
+
+        // A document as the rules read it: its objects as the reader parsed them (the signature verifier, which judges what
+        // the file says), or as they are now (a save, which writes what the document holds now). Both sides of a check are
+        // read the same way.
+        sealed class View
+        {
+            View(PdfDocument document, PdfDictionary trailer, PdfDictionary catalog, List<PdfDictionary?> pages, PdfParsedObjects? parsed)
+            {
+                Document = document;
+                Trailer = trailer;
+                Catalog = catalog;
+                Pages = pages;
+                _parsed = parsed;
+            }
+
+            internal static View Typed(PdfDocument document)
+            {
+                var pages = new List<PdfDictionary?>(document.PageCount);
+                for (int index = 0; index < document.PageCount; index++)
+                    pages.Add(document.Pages[index]);
+                return new(document, document.Trailer, document.Catalog, pages, null);
+            }
+
+            // Which objects are the pages, and in what order, is the reader's answer (its walk of the page tree); what they
+            // and every other object hold is the file's.
+            internal static View Parsed(PdfDocument document)
+            {
+                var parsed = document.ParsedObjects
+                             ?? throw new InvalidOperationException("The document was read without its objects as parsed.");
+                if (Resolve(parsed.Trailer.Elements[PdfTrailer.Keys.Root]) is not PdfDictionary catalog)
+                    throw new InvalidOperationException("The trailer as parsed names no document catalog.");
+                var pages = new List<PdfDictionary?>(document.PageCount);
+                for (int index = 0; index < document.PageCount; index++)
+                {
+                    var page = document.Pages[index];
+                    pages.Add(page.Reference != null ? parsed.Get(page.ObjectID) as PdfDictionary : null);
+                }
+                return new(document, parsed.Trailer, catalog, pages, parsed);
+            }
+
+            internal PdfDocument Document { get; }
+            internal PdfDictionary Trailer { get; }
+            internal PdfDictionary Catalog { get; }
+            // A page the reader found that the objects as parsed do not have as a dictionary is null.
+            internal List<PdfDictionary?> Pages { get; }
+
+            internal PdfObject? Get(PdfObjectID id) => _parsed != null ? _parsed.Get(id) : Document.Internals.GetObject(id);
+
+            // A stream's data; as parsed, the hash of its data. Compared only with what a view of the same kind gives.
+            internal byte[]? StreamData(PdfDictionary dictionary)
+                => _parsed != null ? _parsed.StreamHash(dictionary.ObjectID) : dictionary.Stream?.Value;
+
+            readonly PdfParsedObjects? _parsed;
         }
 
         sealed class FieldNode(PdfDictionary dictionary, PdfReference? reference, string name, string? type, PdfObjectID? parent)

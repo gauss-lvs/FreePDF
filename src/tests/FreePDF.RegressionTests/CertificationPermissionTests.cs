@@ -23,7 +23,11 @@ public class CertificationPermissionTests
     // further objects from 13.
     static byte[] Fixture(string catalogEntries = "", string signatureEntries = "", string signatureFieldEntries = "",
         string nameFieldEntries = "", params string[] more)
-        => TestPdf.Create(new[] {
+        => TestPdf.Create(FixtureObjects(catalogEntries, signatureEntries, signatureFieldEntries, nameFieldEntries, more));
+
+    static string[] FixtureObjects(string catalogEntries = "", string signatureEntries = "", string signatureFieldEntries = "",
+        string nameFieldEntries = "", params string[] more)
+        => new[] {
             /* 1 */ $"<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R {catalogEntries} >>",
             /* 2 */ "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             /* 3 */ "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Contents 11 0 R /Annots [5 0 R 12 0 R 7 0 R 8 0 R] >>",
@@ -36,12 +40,14 @@ public class CertificationPermissionTests
             /* 10 */ $"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <00> {signatureEntries} >>",
             /* 11 */ "<< /Length 20 >>\nstream\n0 0 1 rg 0 0 9 9 re f\nendstream",
             /* 12 */ "<< /T (city) /Parent 6 0 R /Type /Annot /Subtype /Widget /Rect [20 320 220 340] /P 3 0 R /F 4 >>",
-        }.Concat(more).ToArray());
+        }.Concat(more).ToArray();
 
     static PdfDictionary Object(PdfDocument document, int number)
         => (PdfDictionary)document.Internals.GetObject(new PdfObjectID(number))!;
 
-    static byte[] Certified(int p) => Fixture("/Perms << /DocMDP 10 0 R >>",
+    static byte[] Certified(int p) => TestPdf.Create(CertifiedObjects(p));
+
+    static string[] CertifiedObjects(int p) => FixtureObjects("/Perms << /DocMDP 10 0 R >>",
         $"/Reference [<< /Type /SigRef /TransformMethod /DocMDP /TransformParams << /Type /TransformParams /P {p} /V /1.2 >> >>]");
 
     static byte[] FieldMdp(string action, string fields) => Fixture(signatureEntries:
@@ -275,17 +281,24 @@ public class CertificationPermissionTests
     }
 
 #if NET8_0_OR_GREATER
-    // Adding a document time-stamp raises the form's /SigFlags to 3; at P=1 that is part of adding it.
+    // Adding a document time-stamp raises the form's /SigFlags to 3; at P=1 that is part of adding it. A null value is
+    // the entry's default, 0 (ISO 32000-1 7.3.9).
     [Theory]
     [InlineData("/SigFlags 3")]
     [InlineData("/SigFlags 1")]
+    [InlineData("/SigFlags null")]
     public void A_document_time_stamp_is_permitted_at_P1(string sigFlags)
     {
-        var original = Latin1Bytes(Latin1(Certified(1)).Replace("/SigFlags 3", sigFlags));
+        var original = TestPdf.Create(CertifiedObjects(1).Select(text => text.Replace("/SigFlags 3", sigFlags)).ToArray());
         using var authority = new TestTimeStampAuthority(new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.Zero));
 
-        Allowed(original, document => DigitalSignatureHandler.ForDocument(document, new PdfTimeStampSigner(authority.RespondAsync),
-            new DigitalSignatureOptions()));
+        Allowed(original, document =>
+        {
+            // The signer reads the flags as a number and does not take null; set here, the change from null is the same.
+            if (sigFlags.EndsWith("null", StringComparison.Ordinal))
+                document.Catalog.GetAcroForm()!.Elements.SetInteger("/SigFlags", 3);
+            DigitalSignatureHandler.ForDocument(document, new PdfTimeStampSigner(authority.RespondAsync), new DigitalSignatureOptions());
+        });
     }
 #endif
 

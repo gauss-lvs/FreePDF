@@ -213,6 +213,12 @@ namespace PdfSharp.Pdf
         internal PdfIncrementalUpdate? IncrementalUpdate { get; set; }
 
         /// <summary>
+        /// Gets the objects of the file as the reader parsed them, before they were typed; only when the reader options
+        /// asked to keep them (the signature verifier does).
+        /// </summary>
+        internal PdfParsedObjects? ParsedObjects { get; set; }
+
+        /// <summary>
         /// Gets whether the reader repaired the file while opening it: it rebuilt or corrected the cross-reference
         /// information, or determined a stream's length from 'endstream' because /Length was missing or wrong.
         /// </summary>
@@ -743,6 +749,11 @@ namespace PdfSharp.Pdf
         /// The bytes that streams were decoded to while the file was opened (see Parser.DecodeWhileOpening).
         /// </summary>
         internal long DecodedWhileOpening { get; set; }
+
+        /// <summary>
+        /// What this opening shares with others (<see cref="PdfReaderOptions.SharedOpeningBudget"/>), or null.
+        /// </summary>
+        internal Parser.SharedBudget? SharedOpeningBudget { get; set; }
 
         /// <summary>
         /// The most bytes one operation may decode from the document's streams (FreePDF), as
