@@ -1142,7 +1142,10 @@ namespace PdfSharp.Pdf.Signatures
                 else if (!SameTrailerEntry(before, after, PdfTrailer.Keys.Encrypt))
                     replaced = "replacing the encryption dictionary (trailer /Encrypt)";
 
-                var (changed, added) = Changes(before, after);
+                // One budget for every walk of this check: the comparison, the rules (twice for an approval signature) and
+                // the empty signature widgets.
+                var walker = PdfObjectWalker.For(revision, document);
+                var (changed, added) = Changes(before, after, walker);
 
                 if (replaced != null)
                     return permissions.LimitsChanges ? (replaced, null, null) : (null, replaced, null);
@@ -1156,7 +1159,7 @@ namespace PdfSharp.Pdf.Signatures
                     return (null, unexpected, null);
                 // Adding or changing an empty signature field is permitted, but one that shows something can cover what
                 // was signed: every such widget on the pages whose dictionary, parents or appearance changed counts.
-                if (ChangedEmptySignatureWidget(document, after, [.. changed, .. added]) is { } widgetChange)
+                if (ChangedEmptySignatureWidget(document, after, [.. changed, .. added], walker) is { } widgetChange)
                     return (null, widgetChange, null);
                 return (null, null, null);
 
@@ -1164,7 +1167,7 @@ namespace PdfSharp.Pdf.Signatures
                 {
                     try
                     {
-                        rules.CheckParsed(revision, document, changed);
+                        rules.CheckParsed(revision, document, changed, walker);
                         return null;
                     }
                     catch (InvalidOperationException ex) when (ex.Data[PdfModificationPermissions.RefusedChangeKey] is string refused)
@@ -1178,14 +1181,15 @@ namespace PdfSharp.Pdf.Signatures
         // Compared as parsed, the objects of the signed revision that the file holds otherwise, or no longer has while it
         // still refers to them (changed), and the objects the later revisions add (added). Every object the trailer reaches
         // in either of them counts; an object nothing refers to is no part of the document.
-        static (List<PdfObjectID> Changed, List<PdfObjectID> Added) Changes(PdfParsedObjects before, PdfParsedObjects after)
+        static (List<PdfObjectID> Changed, List<PdfObjectID> Added) Changes(PdfParsedObjects before, PdfParsedObjects after, PdfObjectWalker walker)
         {
-            var reachedBefore = before.Reachable();
-            var reachedAfter = after.Reachable();
+            var reachedBefore = before.Reachable(walker);
+            var reachedAfter = after.Reachable(walker);
             var changed = new List<PdfObjectID>();
             var added = new List<PdfObjectID>();
             foreach (var id in reachedBefore.Union(reachedAfter).OrderBy(id => id.ObjectNumber).ThenBy(id => id.GenerationNumber))
             {
+                walker.Step();
                 bool inBefore = before.Get(id) != null, inAfter = after.Get(id) != null;
                 if (!inBefore)
                 {
@@ -1206,11 +1210,14 @@ namespace PdfSharp.Pdf.Signatures
         // A visible widget of a signature field without a signature (field type and value inherited through /Parent, ISO
         // 32000-1 12.7.3.1) that a later update added or changed: its dictionary, its parents, or anything its appearance
         // or appearance characteristics refer to. Read as parsed; the reader's page list says which objects are pages.
-        static string? ChangedEmptySignatureWidget(PdfDocument document, PdfParsedObjects parsed, List<PdfObjectID> written)
+        static string? ChangedEmptySignatureWidget(PdfDocument document, PdfParsedObjects parsed, List<PdfObjectID> written, PdfObjectWalker walker)
         {
             var changed = new HashSet<PdfObjectID>(written);
+            // What the widgets draw, walked for one widget and found unchanged, is not walked again for another.
+            var unchanged = new HashSet<PdfObjectID>();
             for (int index = 0; index < document.PageCount; index++)
             {
+                walker.Step();
                 var page = document.Pages[index];
                 if (page.Reference == null || parsed.Get(page.ObjectID) is not PdfDictionary parsedPage
                     || Resolve(parsedPage.Elements["/Annots"]) is not PdfArray annotations)
@@ -1219,20 +1226,21 @@ namespace PdfSharp.Pdf.Signatures
                 }
                 foreach (var item in annotations.Elements)
                 {
-                    if (Resolve(item) is not PdfDictionary widget || !IsVisibleEmptySignatureWidget(widget))
+                    walker.Step();
+                    if (Resolve(item) is not PdfDictionary widget || !IsVisibleEmptySignatureWidget(widget, walker))
                         continue;
-                    if (DependsOnChanged(item, widget, changed))
+                    if (DependsOnChanged(item, widget, changed, unchanged, walker))
                         return $"adding or changing a visible signature field without a signature on page {index + 1}";
                 }
             }
             return null;
         }
 
-        static bool IsVisibleEmptySignatureWidget(PdfDictionary widget)
+        static bool IsVisibleEmptySignatureWidget(PdfDictionary widget, PdfObjectWalker walker)
         {
             if (NameOf(widget, "/Subtype") != "/Widget")
                 return false;
-            if (NameValue(Inherited(widget, "/FT")) != "/Sig" || Inherited(widget, "/V") is PdfDictionary)
+            if (NameValue(Inherited(widget, "/FT", walker)) != "/Sig" || Inherited(widget, "/V", walker) is PdfDictionary)
                 return false;
             int flags = Number(Resolve(widget.Elements["/F"])) is { } f ? (int)f : 0;
             if ((flags & 2) != 0)
@@ -1243,7 +1251,7 @@ namespace PdfSharp.Pdf.Signatures
         }
 
         // An inheritable field entry: the widget's, else that of its nearest parent that has it.
-        static PdfItem? Inherited(PdfDictionary dictionary, string key)
+        static PdfItem? Inherited(PdfDictionary dictionary, string key, PdfObjectWalker walker)
         {
             // As deep as a field tree may be read (PdfFormField.MaxAncestors), each node once: a shorter limit would miss an
             // inherited /FT /Sig the reader accepts, and a widget's changed appearance with it.
@@ -1251,6 +1259,7 @@ namespace PdfSharp.Pdf.Signatures
             var current = dictionary;
             for (int level = 0; current != null && level <= PdfSharp.Pdf.Forms.PdfFormField.MaxAncestors && visited.Add(current); level++)
             {
+                walker.Step();
                 if (Resolve(current.Elements[key]) is { } value and not PdfNull and not PdfNullObject)
                     return value;
                 current = Resolve(current.Elements["/Parent"]) as PdfDictionary;
@@ -1258,9 +1267,10 @@ namespace PdfSharp.Pdf.Signatures
             return null;
         }
 
-        // The widget, its parents and everything its /AP and /MK refer to: one of them changed. Beyond 10000 objects the
-        // rest is taken as changed.
-        static bool DependsOnChanged(PdfItem widgetItem, PdfDictionary widget, HashSet<PdfObjectID> changed)
+        // The widget, its parents and everything its /AP and /MK refer to: one of them changed. `unchanged` holds what the
+        // walks for other widgets took: each found nothing changed, to the end, so it is not walked again.
+        static bool DependsOnChanged(PdfItem widgetItem, PdfDictionary widget, HashSet<PdfObjectID> changed, HashSet<PdfObjectID> unchanged,
+            PdfObjectWalker walker)
         {
             // The widget and its parents changed themselves (a parent's entries are inherited values): as many parents as
             // a field tree may have (PdfFormField.MaxAncestors), each once, a /Parent that leads back ending the chain.
@@ -1274,6 +1284,7 @@ namespace PdfSharp.Pdf.Signatures
             }
             for (var parent = widget.Elements["/Parent"]; parent != null && parents.Count <= PdfSharp.Pdf.Forms.PdfFormField.MaxAncestors;)
             {
+                walker.Step();
                 if (parent is PdfReference r)
                 {
                     if (!parents.Add(r.ObjectID))
@@ -1284,41 +1295,9 @@ namespace PdfSharp.Pdf.Signatures
                 parent = (Resolve(parent) as PdfDictionary)?.Elements["/Parent"];
             }
             // What the widget draws (/AP, /MK) is followed to the end, whatever it reaches and whatever its entries are
-            // called: a parent field, a page or the catalog may serve as resources. Beyond the limit it counts as changed.
-            var seen = new HashSet<PdfObjectID>();
-            var pending = new Stack<PdfItem>();
-            foreach (var key in new[] { "/AP", "/MK" })
-            {
-                if (widget.Elements[key] is { } value)
-                    pending.Push(value);
-            }
-            while (pending.Count > 0 && seen.Count < 10000)
-            {
-                var item = pending.Pop();
-                if (item is PdfReference reference)
-                {
-                    if (changed.Contains(reference.ObjectID))
-                        return true;
-                    if (!seen.Add(reference.ObjectID) || reference.Value is not { } value)
-                        continue;
-                    item = value;
-                }
-                if (item is PdfDictionary dictionaryItem)
-                {
-                    foreach (var child in dictionaryItem.Elements.Values)
-                    {
-                        if (child != null)
-                            pending.Push(child);
-                    }
-                }
-                else if (item is PdfArray array)
-                {
-                    foreach (var child in array.Elements)
-                        pending.Push(child);
-                }
-            }
-            // Stopped at the limit with objects left unvisited: one of them may be the change, so it counts as changed.
-            return pending.Count > 0;
+            // called: a parent field, a page or the catalog may serve as resources.
+            return walker.Walk([widget.Elements["/AP"], widget.Elements["/MK"]], reference => unchanged.Add(reference.ObjectID),
+                stop: reference => changed.Contains(reference.ObjectID)) != null;
         }
 
         // A widget's /Rect with area; any entry that is not a number counts as area, to be safe.
@@ -1342,7 +1321,7 @@ namespace PdfSharp.Pdf.Signatures
             _ => null,
         };
 
-        // A trailer entry as parsed is the same object (by reference) or the same direct value (by its written form).
+        // A trailer entry as parsed is the same object (by reference) or the same direct value.
         static bool SameTrailerEntry(PdfParsedObjects revision, PdfParsedObjects document, string key)
         {
             var before = revision.Trailer.Elements[key];
@@ -1351,8 +1330,7 @@ namespace PdfSharp.Pdf.Signatures
                 return (before as PdfReference)?.ObjectID == (after as PdfReference)?.ObjectID;
             if (before != null && after != null)
             {
-                return PdfIncrementalUpdate.Same(PdfParsedObjects.Serialize(revision.Document, before),
-                    PdfParsedObjects.Serialize(document.Document, after));
+                return PdfParsedObjects.SameValue(revision.Document, before, document.Document, after);
             }
             return before == null && after == null;
         }
@@ -1441,12 +1419,14 @@ namespace PdfSharp.Pdf.Signatures
             var fields = (Resolve(document.Catalog.Elements["/AcroForm"]) as PdfDictionary)?.Elements["/Fields"];
             if (Resolve(fields) is not PdfArray roots)
                 return result;
+            var walker = PdfObjectWalker.For(document);
             var visited = new HashSet<PdfDictionary>();
             var pending = new Stack<(PdfItem Item, string Parent)>();
             for (int index = roots.Elements.Count - 1; index >= 0; index--)
                 pending.Push((roots.Elements[index], ""));
             while (pending.Count > 0)
             {
+                walker.Step();
                 var (item, parent) = pending.Pop();
                 if (Resolve(item) is not PdfDictionary field || !visited.Add(field))
                     continue;

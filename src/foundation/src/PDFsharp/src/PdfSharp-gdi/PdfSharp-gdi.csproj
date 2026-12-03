@@ -361,6 +361,7 @@
     <Compile Include="..\PdfSharp\Pdf.IO\PdfIncrementalUpdate.cs" Link="Pdf.IO\PdfIncrementalUpdate.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfModificationPermissions.cs" Link="Pdf.IO\PdfModificationPermissions.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfParsedObjects.cs" Link="Pdf.IO\PdfParsedObjects.cs" />
+    <Compile Include="..\PdfSharp\Pdf.IO\PdfObjectWalker.cs" Link="Pdf.IO\PdfObjectWalker.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfReader.cs" Link="Pdf.IO\PdfReader.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfReaderException.cs" Link="Pdf.IO\PdfReaderException.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfReaderOptions.cs" Link="Pdf.IO\PdfReaderOptions.cs" />

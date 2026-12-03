@@ -1543,6 +1543,10 @@ namespace PdfSharp.Pdf.IO
             if (length > int.MaxValue)
                 throw new PdfReaderException("Files over 2 GiB are not rebuilt.");
             RepairedCrossReferences = true;
+            // The objects found replace what the cross-reference sections said.
+            ShadowedObjects.Clear();
+            _decided.Clear();
+            _deciding.Clear();
             foreach (var reference in _document.IrefTable.AllReferences.ToList())
                 _document.IrefTable.Remove(reference);
             _compressedObjectLocations.Clear();
@@ -2187,6 +2191,39 @@ namespace PdfSharp.Pdf.IO
         /// Reads the cross-reference table(s) and their trailer dictionary or
         /// cross-reference streams.
         /// </summary>
+        /// <summary>
+        /// Objects that an older cross-reference section gives although a newer one frees their number or gives it
+        /// another generation (FreePDF). A viewer does not show them: the newest section that names a number decides it
+        /// (ISO 32000-1 7.5.6). The reader still keeps them; the signature verifier leaves them out of the objects it
+        /// compares.
+        /// </summary>
+        internal HashSet<PdfObjectID> ShadowedObjects { get; } = new();
+
+        // What the revisions read so far decided for each object number: the generation in use, or null when free.
+        readonly Dictionary<int, int?> _decided = new();
+        // What the revision being read decides. Within one revision an entry in use wins over a free one: a hybrid
+        // file's table marks the objects free that its cross-reference stream gives (7.5.8.4).
+        readonly Dictionary<int, int?> _deciding = new();
+
+        void Decide(int number, int? generation)
+        {
+            if (!_deciding.TryGetValue(number, out var current) || current == null && generation != null)
+                _deciding[number] = generation;
+        }
+
+        void CheckShadowed(PdfObjectID id)
+        {
+            if (_decided.TryGetValue(id.ObjectNumber, out var current) && current != id.GenerationNumber)
+                ShadowedObjects.Add(id);
+        }
+
+        void EndRevision()
+        {
+            foreach (var pair in _deciding)
+                _decided.TryAdd(pair.Key, pair.Value);
+            _deciding.Clear();
+        }
+
         internal PdfTrailer ReadTrailer()
         {
             SizeType length = _lexer.PdfLength;
@@ -2245,6 +2282,7 @@ namespace PdfSharp.Pdf.IO
                         ReadXRefStream(_document.IrefTable);
                     }
                 }
+                EndRevision();
 
                 // Return the first found trailer, which is the one 'startxref' points to.
                 // This is the current trailer, even for incrementally updated files.
@@ -2298,9 +2336,12 @@ namespace PdfSharp.Pdf.IO
                             // Skip start entry.
                             if (id == 0)
                                 continue;
-                            // Skip unused entries.
+                            // Skip unused entries; the revision frees the number.
                             if (token != "n")
+                            {
+                                Decide(id, null);
                                 continue;
+                            }
 
                             int idToUse = id;
                             int generationToUse = generation;
@@ -2337,6 +2378,8 @@ namespace PdfSharp.Pdf.IO
                             // Even if it is restricted, an object can exist in more than one subsection.
                             // (PDF Reference Implementation Notes 15).
                             var objectID = new PdfObjectID(idToUse, generationToUse);
+                            CheckShadowed(objectID);
+                            Decide(objectID.ObjectNumber, objectID.GenerationNumber);
                             // Ignore the latter one.
                             if (xrefTable.Contains(objectID))
                                 continue;
@@ -2631,7 +2674,8 @@ namespace PdfSharp.Pdf.IO
                     switch (item.Type)
                     {
                         case 0:
-                            // Nothing to do, not needed.
+                            // A free entry: the revision frees the number.
+                            Decide(subsections[ssc][0] + idx, null);
                             break;
 
                         case 1: // offset / generation number
@@ -2652,6 +2696,8 @@ namespace PdfSharp.Pdf.IO
                                 _ = typeof(int);
 #endif
 
+                            CheckShadowed(objectID);
+                            Decide(objectID.ObjectNumber, objectID.GenerationNumber);
                             // Ignore the latter one.
                             if (!xrefTable.Contains(objectID))
                             {
@@ -2671,6 +2717,8 @@ namespace PdfSharp.Pdf.IO
                             // Reserve the current compressed version now, before
                             // older xref sections can supply a file-level version.
                             var compressedId = new PdfObjectID(subsections[ssc][0] + idx);
+                            CheckShadowed(compressedId);
+                            Decide(compressedId.ObjectNumber, 0);
                             if (!xrefTable.Contains(compressedId))
                             {
                                 xrefTable.Add(PdfReference.CreateForObjectID(compressedId, -1));

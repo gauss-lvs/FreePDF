@@ -150,7 +150,7 @@ namespace PdfSharp.Pdf.Forms
             /// added to a document later (PdfDocument.AppendPages).
             /// </summary>
             public static void PrepareFields(PdfArray fields)
-                => PrepareFields(fields, new HashSet<PdfReference>(), 0);
+                => PrepareFields(fields, new HashSet<PdfReference>(), new HashSet<PdfDictionary>(), 0);
 
             /// <summary>
             /// The deepest level of a form's field tree that is read: a file whose fields nest deeper cannot be opened.
@@ -166,7 +166,7 @@ namespace PdfSharp.Pdf.Forms
             /// seen (a loop through /Kids) are dropped: they carry no field, and converting them would destroy them
             /// or never end.
             /// </summary>
-            static void PrepareFields(PdfArray fields, HashSet<PdfReference> seen, int depth)
+            static void PrepareFields(PdfArray fields, HashSet<PdfReference> seen, HashSet<PdfDictionary> stateDictionaries, int depth)
             {
                 for (int idx = 0; idx < fields.Elements.Count; idx++)
                 {
@@ -181,12 +181,12 @@ namespace PdfSharp.Pdf.Forms
 
                     CreateDerivedField(fields, idx);
                     var acroField = fields.Elements.GetRequiredDictionary<PdfFormField>(idx);
-                    HandleAP(acroField);
+                    HandleAP(acroField, stateDictionaries);
                     if (acroField.Elements.ContainsKey(PdfFormField.Keys.Kids) && depth >= MaxDepth)
                         throw Parser.LimitExceeded($"The form's fields are nested more than {MaxDepth} levels deep.");
                     var kids = acroField.Elements.GetArray(PdfFormField.Keys.Kids);
                     if (kids != null)
-                        PrepareFields(kids, seen, depth + 1);
+                        PrepareFields(kids, seen, stateDictionaries, depth + 1);
                 }
             }
 
@@ -232,7 +232,9 @@ namespace PdfSharp.Pdf.Forms
             }
 
             // ReSharper disable once InconsistentNaming
-            static void HandleAP(PdfFormField field)
+            // stateDictionaries: the dictionaries of states typed so far, by identity. Widgets may share one, and typing its
+            // states again for each of them costs widgets x states (FreePDF).
+            static void HandleAP(PdfFormField field, HashSet<PdfDictionary> stateDictionaries)
             {
                 var ap = field.Elements.GetDictionary<PdfAnnotationAppearance>(PdfAnnotation.Keys.AP);
                 if (ap != null)
@@ -256,6 +258,8 @@ namespace PdfSharp.Pdf.Forms
                     var stream = streamOrDict.Stream;
                     if (stream is null)
                     {
+                        if (!stateDictionaries.Add(streamOrDict))
+                            return;
                         var keys = streamOrDict.Elements.Keys;
                         foreach (var key in keys)
                         {
