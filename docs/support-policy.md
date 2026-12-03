@@ -243,8 +243,11 @@ page's /MediaBox and also its /Annots could pass a later change, and the
 values FreePDF sets when it opens a file (the /Parent, /Prev and /Last of a
 bookmark, and the /SigFlags of a form that is an object of its own) were not
 compared. After a signature, /SigFlags may only gain the flags a new
-signature sets. Where no change after the signature is acceptable, require
-`CoversWholeFile`, or compare the revisions yourself.
+signature sets. The walks of one check over the objects share one budget: 64
+steps for each entry of the objects compared, and a million more. A file that
+needs more is not judged: its signatures are Indeterminate, and FreePDF does
+not save it in Append mode. Where no change after the signature is
+acceptable, require `CoversWholeFile`, or compare the revisions yourself.
 Since 7.10.1 a file with more than `MaxRevisions` revisions or `MaxSignatures`
 signatures (64 each by default) throws instead of being checked, earlier
 revisions are read one at a time and only where a revision ends, and DSS

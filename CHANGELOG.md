@@ -39,6 +39,15 @@
 - An object that a later revision removes while the file still refers to it counts as changed.
 - The changes are judged in the order of their object numbers. When an update makes several, the reason may name
   another part of the same change: for example the page's /Annots instead of the form's /Fields for a new field.
+- What the fields a signature locks, or the visible empty signature widgets, draw in common (a font, its widths, a
+  form XObject) is walked once for all of them, not once for each. 4,000 locked fields drawing one chain of 4,000 form
+  XObjects took 24 seconds to check in 7.18.1 and take under 2 now (with an incremental update after the signature).
+- The walks of one check over a signed file's objects share one budget: 64 steps for each entry of the objects
+  compared, and a million more. Beyond it the signature is Indeterminate, and an Append save of the file is refused
+  with a `PdfReaderException`. Each walk had its own limit and its own outcome. An ordinary file needs a few steps
+  for each entry; what the budget stops is a shape that makes a walk repeat, such as a page tree that is one chain of
+  thousands of nodes, which each page climbs for the attributes it inherits. A visible empty signature widget's
+  appearance is now walked to the end: beyond 10,000 objects it counted as changed, also when nothing in it was.
 - The signature check opens the file and the earlier revisions it reads on their own within one budget for the
   cross-reference and object streams they decode while they are opened (and the metadata streams of an encrypted
   file that may not be encrypted): four times that of one opening, 1 GiB or 256 times the file's size. Each opening
