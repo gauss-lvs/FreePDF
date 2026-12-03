@@ -304,6 +304,75 @@ public class DecodeLimitTests
         AssertRefused(exception, "4 0", 10 * MiB);
     }
 
+    // A document's limit can be read and set; for a new document it is the only way to change the limit for pages
+    // imported into it.
+    [Fact]
+    public void A_new_document_s_limit_can_be_lowered_and_raised_for_the_pages_imported_into_it()
+    {
+        using (var source = Open(PageFile(Spaces(2 * MiB)), PdfDocumentOpenMode.Import))
+        using (var lowered = new PdfDocument())
+        {
+            Assert.Equal(DefaultLimit, lowered.MaxDecodedStreamBytes);
+            lowered.MaxDecodedStreamBytes = 1 * MiB;
+            var page = lowered.AddPage(source.Pages[0]);
+            var exception = Assert.Throws<PdfReaderException>(() => XGraphics.FromPdfPage(page));
+            Assert.True(exception.Data.Contains("FreePDF.LimitExceeded"), exception.ToString());
+            Assert.Contains((1 * MiB).ToString(), exception.Message);
+            // The refusal names where a new document's limit is set too.
+            Assert.Contains("PdfDocument.MaxDecodedStreamBytes", exception.Message);
+        }
+
+        using var far = Open(PageFile(PastDefault.Value), PdfDocumentOpenMode.Import);
+        using var raised = new PdfDocument { MaxDecodedStreamBytes = 512 * MiB };
+        XGraphics.FromPdfPage(raised.AddPage(far.Pages[0])).Dispose();
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    public void A_document_s_limit_must_be_positive(long value)
+    {
+        using var document = new PdfDocument();
+        Assert.Throws<ArgumentOutOfRangeException>(() => document.MaxDecodedStreamBytes = value);
+        Assert.Equal(DefaultLimit, document.MaxDecodedStreamBytes);
+    }
+
+    // An opened document has the limit of the options it was opened with.
+    [Fact]
+    public void An_opened_document_has_the_limit_it_was_opened_with()
+    {
+        using var document = Open(PageFile(Spaces(1024)), PdfDocumentOpenMode.Import, 3 * MiB);
+        Assert.Equal(3 * MiB, document.MaxDecodedStreamBytes);
+    }
+
+    // XPdfForm opens its file itself: reader options given to it set its limit, lower or higher.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_form_takes_the_limit_of_the_reader_options_it_is_given(bool fromFile)
+    {
+        var file = PageFile(Spaces(2 * MiB));
+        var path = Path.Combine(Path.GetTempPath(), $"freepdf-decode-limit-{Guid.NewGuid():N}.pdf");
+        File.WriteAllBytes(path, file);
+        try
+        {
+            XPdfForm Form(long limit) => fromFile
+                ? XPdfForm.FromFile(path, new PdfReaderOptions { MaxDecodedStreamBytes = limit })
+                : XPdfForm.FromStream(new MemoryStream(file), new PdfReaderOptions { MaxDecodedStreamBytes = limit });
+
+            using var target = new PdfDocument();
+            using var gfx = XGraphics.FromPdfPage(target.AddPage());
+            using (var lowered = Form(1 * MiB))
+                AssertRefused(Assert.Throws<PdfReaderException>(() => gfx.DrawImage(lowered, 0, 0)), "4 0", 1 * MiB);
+            using (var enough = Form(4 * MiB))
+                gfx.DrawImage(enough, 0, 0);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void A_form_made_from_a_page_whose_content_inflates_past_the_limit_is_refused()
     {

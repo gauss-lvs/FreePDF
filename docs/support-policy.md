@@ -280,7 +280,9 @@ content for `XGraphics.FromPdfPage`, `ContentReader` and `XPdfForm`,
 attachments, and the document security store when validation data is added.
 Page content that a document keeps decoded for drawing may total that much, or
 64 times its encoded size if that is more. Beyond that `PdfReaderException` is
-thrown and the document is left as it was. Text extraction, the accessibility
+thrown and the document is left as it was. `PdfDocument.MaxDecodedStreamBytes`
+sets the limit for a new document, and `XPdfForm.FromFile` and `FromStream`
+take reader options for the file they open. Text extraction, the accessibility
 scan and XMP metadata keep their own limits. The signature check
 is a technical check: EU trusted lists,
 qualified status, signature policies and ETSI validation reports are not

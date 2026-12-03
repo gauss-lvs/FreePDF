@@ -745,10 +745,20 @@ namespace PdfSharp.Pdf
         internal long DecodedWhileOpening { get; set; }
 
         /// <summary>
-        /// The most bytes one operation may decode from the document's streams: PdfReaderOptions.MaxDecodedStreamBytes
-        /// for a document that was read, the default for a new one.
+        /// The most bytes one operation may decode from the document's streams (FreePDF), as
+        /// <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> describes: the options' value for a document that was
+        /// read, the default (256 MiB) for a new one. Set it on a new document to change the limit for the pages
+        /// imported into it.
         /// </summary>
-        internal long MaxDecodedStreamBytes { get; set; } = PdfReaderOptions.DefaultMaxDecodedStreamBytes;
+        /// <exception cref="ArgumentOutOfRangeException">The value is not positive.</exception>
+        public long MaxDecodedStreamBytes
+        {
+            get => _maxDecodedStreamBytes;
+            set => _maxDecodedStreamBytes = value > 0
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "The limit must be positive.");
+        }
+        long _maxDecodedStreamBytes = PdfReaderOptions.DefaultMaxDecodedStreamBytes;
 
         /// <summary>
         /// The content streams the document keeps decoded (PdfContent): the bytes they decoded to, every filter stage

@@ -2776,7 +2776,7 @@ namespace PdfSharp.Pdf
             {
                 var id = _ownerDictionary.ObjectID;
                 var name = id.IsEmpty ? "A stream" : $"Stream {id} R";
-                var message = $"{name}: {reason} PdfReaderOptions.MaxDecodedStreamBytes sets the limit.";
+                var message = $"{name}: {reason} PdfReaderOptions.MaxDecodedStreamBytes sets the limit, or PdfDocument.MaxDecodedStreamBytes for a new document.";
                 return innerException != null ? Parser.LimitExceeded(message, innerException) : Parser.LimitExceeded(message);
             }
 

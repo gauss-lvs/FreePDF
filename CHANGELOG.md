@@ -12,8 +12,11 @@
   had no limit: under a 1 GiB heap limit, a file of 757 bytes whose content inflates to 1.8 GiB made
   `XGraphics.FromPdfPage` and `ContentReader.ReadContent` throw OutOfMemoryException; both now refuse it after
   518 MiB. A page that lists a stream of 64 MiB four times allocated 1,024 MiB for `ContentReader`; it is now
-  refused after 512 MiB. A new document has the default limit, also for pages imported into it. Text extraction,
-  the accessibility scan and XMP metadata keep their own limits.
+  refused after 512 MiB. Text extraction, the accessibility scan and XMP metadata keep their own limits.
+- New `PdfDocument.MaxDecodedStreamBytes`: the limit of a document, which an opened document takes from its
+  reader options. A new document has the default; set it there to change the limit for pages imported into it.
+- New `XPdfForm.FromFile(string, PdfReaderOptions?)` and `XPdfForm.FromStream(Stream, PdfReaderOptions?)`: the
+  form opens its file with these options, for example a higher `MaxDecodedStreamBytes`.
 - `ContentReader` and `XPdfForm` read a page's content without changing the page: its streams are no longer
   decoded in place, and the joined content is no longer added to the document, where it stayed for each read.
   For a page whose content inflates to 64 MiB they allocate 192 MiB (256 MiB before).
