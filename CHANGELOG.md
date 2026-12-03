@@ -11,12 +11,18 @@
   that a `PdfReaderException` names the stream and the limit, and the document is left as it was. These streams
   had no limit: under a 1 GiB heap limit, a file of 757 bytes whose content inflates to 1.8 GiB made
   `XGraphics.FromPdfPage` and `ContentReader.ReadContent` throw OutOfMemoryException; both now refuse it after
-  518 MiB. A new document has the default limit, also for pages imported into it.
+  518 MiB. A page that lists a stream of 64 MiB four times allocated 1,023 MiB for `ContentReader`; it is now
+  refused after 512 MiB. A new document has the default limit, also for pages imported into it. Text extraction,
+  the accessibility scan and XMP metadata keep their own limits.
+- `ContentReader` and `XPdfForm` read a page's content without changing the page: its streams are no longer
+  decoded in place, and the joined content is no longer added to the document, where it stayed for each read.
+  For a page whose content inflates to 64 MiB they allocate 192 MiB (256 MiB before).
 - `XGraphicsPdfPageOptions.Replace` does not decode the content it replaces. It allocated 128 MiB for a page
   whose content inflates to 64 MiB; now it allocates nothing for it.
-- `ContentReader` and `XPdfForm` join a page's content streams in one pass. A page that lists a stream of
-  64 MiB four times allocated 1,023 MiB; now 384 MiB.
-- DCT data that counts against a limit is judged by its length: the filter passes it on as it is.
+- Decoding ASCIIHex data leaves the stream's own bytes as they are. The filter removed white space by moving
+  the bytes of the stream itself, so the stream changed while its `/Length` did not.
+- Data in ASCIIHex, ASCII85 or DCT that counts against a limit is judged by exactly what it decodes to: white
+  space is not counted, and DCT data passes through the filter as it is.
 
 ## 7.18.1
 

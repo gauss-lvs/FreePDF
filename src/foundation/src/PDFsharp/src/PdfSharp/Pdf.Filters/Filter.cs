@@ -79,38 +79,40 @@ namespace PdfSharp.Pdf.Filters
 
         /// <summary>
         /// Removes all white-spaces from the data. The function assumes that the bytes are characters.
+        /// The data is not changed (FreePDF): without white space it is returned as it is, else a new array.
         /// </summary>
         protected byte[] RemoveWhiteSpace(byte[] data)
         {
-            int count = data.Length;
+            int count = 0;
+            foreach (var value in data)
+            {
+                if (!IsWhiteSpace(value))
+                    count++;
+            }
+            if (count == data.Length)
+                return data;
+            var result = new byte[count];
             int j = 0;
-            for (int i = 0; i < count; i++, j++)
+            foreach (var value in data)
             {
-                switch (data[i])
-                {
-                    case (byte)Chars.NUL:  // 0 Null
-                    case (byte)Chars.HT:   // 9 Tab
-                    case (byte)Chars.LF:   // 10 Line feed
-                    case (byte)Chars.FF:   // 12 Form feed
-                    case (byte)Chars.CR:   // 13 Carriage return
-                    case (byte)Chars.SP:   // 32 Space
-                        j--;
-                        break;
-
-                    default:
-                        if (i != j)
-                            data[j] = data[i];
-                        break;
-                }
+                if (!IsWhiteSpace(value))
+                    result[j++] = value;
             }
-            if (j < count)
-            {
-                byte[] temp = data;
-                data = new byte[j];
-                for (int idx = 0; idx < j; idx++)
-                    data[idx] = temp[idx];
-            }
-            return data;
+            return result;
         }
+
+        /// <summary>
+        /// The bytes RemoveWhiteSpace removes.
+        /// </summary>
+        internal static bool IsWhiteSpace(byte value) => value switch
+        {
+            (byte)Chars.NUL => true,  // 0 Null
+            (byte)Chars.HT => true,   // 9 Tab
+            (byte)Chars.LF => true,   // 10 Line feed
+            (byte)Chars.FF => true,   // 12 Form feed
+            (byte)Chars.CR => true,   // 13 Carriage return
+            (byte)Chars.SP => true,   // 32 Space
+            _ => false,
+        };
     }
 }

@@ -572,7 +572,7 @@ namespace PdfSharp.Pdf
                             {
                                 // Only one content stream -> create array. It is decoded before anything is changed.
                                 var dict = (PdfDictionary)item;
-                                var content = dict as PdfContent ?? new PdfContent(dict, PdfContent.DecodeToKeep(Owner, [dict])[0].Decoded);
+                                var content = dict as PdfContent ?? new PdfContent(dict, PdfContent.DecodeToKeep(Owner, [dict])[dict]);
                                 _contents = new PdfContents(Owner);
                                 //Owner.irefTable.Add(_contents);
                                 _contents.Elements.Add(content.Reference ?? NRT.ThrowOnNull<PdfReference>());
@@ -590,6 +590,26 @@ namespace PdfSharp.Pdf
             }
         }
         PdfContents? _contents;
+
+        /// <summary>
+        /// The page's content joined, as <see cref="PdfContents.CreateSingleContent"/> joins it, for reading
+        /// (ContentReader, XPdfForm): the page and its streams are not changed and nothing is added to the document.
+        /// Within <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> for all of it.
+        /// </summary>
+        internal byte[] JoinedContent()
+        {
+            if (_contents != null)
+                return PdfContents.Join(_contents.Elements.Select(iref => (PdfDictionary)((PdfReference)iref).Value), Owner);
+            var item = Elements.GetValue(Keys.Contents);
+            if (item == null)
+                return [];
+            if (item is not PdfArray array)
+                return PdfContents.Join([(PdfDictionary)item], Owner);
+            var streams = array.Elements.Select(entry => entry is PdfReference { Value: PdfDictionary dict }
+                ? dict
+                : throw new InvalidOperationException("Unexpected item in a content stream array."));
+            return PdfContents.Join(streams, Owner);
+        }
 
         /// <summary>
         /// Removes the page's content streams without decoding them, for content that replaces them.

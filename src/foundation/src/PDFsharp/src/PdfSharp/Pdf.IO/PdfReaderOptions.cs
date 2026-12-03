@@ -112,10 +112,12 @@ namespace PdfSharp.Pdf.IO
         public bool DoNotResetEncryption { get; set; }
 
         /// <summary>
-        /// The most bytes one operation may decode from the document's streams (FreePDF). It holds for every stream the
-        /// document decodes after it is opened: <see cref="PdfDictionary.PdfStream.UnfilteredValue"/> and the other
-        /// stream methods, page content for <c>XGraphics.FromPdfPage</c>, <see cref="Content.ContentReader"/> and
-        /// <c>XPdfForm</c>, attachments, and the document security store when validation data is added. Every filter
+        /// The most bytes one operation may decode from the document's streams (FreePDF). It holds for
+        /// <see cref="PdfDictionary.PdfStream.UnfilteredValue"/> and the other stream methods, page content for
+        /// <c>XGraphics.FromPdfPage</c>, <see cref="Content.ContentReader"/> and <c>XPdfForm</c>, attachments, and the
+        /// document security store when validation data is added. Text extraction, the accessibility scan and XMP
+        /// metadata keep their own limits, and the reader its limits for the streams it decodes while it opens a file.
+        /// Every filter
         /// stage counts, and a stream listed twice counts twice. Content the document keeps decoded, for drawing on its
         /// pages, may also total this much, or 64 times its encoded size if that is more. Beyond the limit
         /// <see cref="PdfReaderException"/> is thrown and the document is left as it was. Default: 256 MiB.

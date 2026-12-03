@@ -22,7 +22,7 @@ namespace PdfSharp.Pdf.Advanced
             : base(document, false)
         { }
 
-        PdfContents(PdfArray array, List<(PdfDictionary Stream, byte[]? Decoded)> decoded)
+        PdfContents(PdfArray array, Dictionary<PdfDictionary, byte[]?> decoded)
             : base(array)
         {
             int count = Elements.Count;
@@ -37,7 +37,7 @@ namespace PdfSharp.Pdf.Advanced
                     // The following line is correct!
                     // ReSharper disable once ObjectCreationAsStatement because assignment is done in constructor.
                     if (dict is not PdfContent)
-                        new PdfContent(dict, decoded.First(entry => ReferenceEquals(entry.Stream, dict)).Decoded);
+                        new PdfContent(dict, decoded[dict]);
                 }
                 else
                     throw new InvalidOperationException("Unexpected item in a content stream array.");
@@ -97,19 +97,28 @@ namespace PdfSharp.Pdf.Advanced
         /// <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> (FreePDF).</exception>
         public PdfContent CreateSingleContent()
         {
-            // One limit for all the streams, which also counts what is joined as it is: a stream listed four times counts
-            // four times. The streams are joined in one pass.
-            var limit = PdfDictionary.PdfStream.NewLimit(Owner);
-            var parts = new List<byte[]>(Elements.Count);
+            var bytes = Join(Elements.Select(iref => (PdfDictionary)((PdfReference)iref).Value), Owner);
+            var content = new PdfContent(Owner);
+            content.Stream = new PdfDictionary.PdfStream(bytes, content);
+            return content;
+        }
+
+        /// <summary>
+        /// The streams' data joined, each after a line break, as <see cref="CreateSingleContent"/> joins them. One limit
+        /// (<see cref="PdfReaderOptions.MaxDecodedStreamBytes"/>) for all of it, which also counts what is joined as it is:
+        /// a stream listed four times counts four times. The streams are read, not changed, and joined in one pass.
+        /// </summary>
+        internal static byte[] Join(IEnumerable<PdfDictionary> streams, PdfDocument? document)
+        {
+            var limit = PdfDictionary.PdfStream.NewLimit(document);
+            var parts = new List<byte[]>();
             long length = 0;
-            foreach (PdfItem iref in Elements)
+            foreach (var stream in streams)
             {
-                PdfDictionary cont = (PdfDictionary)((PdfReference)iref).Value;
-                var part = cont.Stream!.Decode(limit, chargePlain: true);
+                var part = stream.Stream!.Decode(limit, chargePlain: true);
                 parts.Add(part);
                 length += 1 + part.Length;
             }
-            // Each stream follows a line break.
             var bytes = new byte[length];
             int at = 0;
             foreach (var part in parts)
@@ -118,9 +127,7 @@ namespace PdfSharp.Pdf.Advanced
                 part.CopyTo(bytes, at);
                 at += part.Length;
             }
-            var content = new PdfContent(Owner);
-            content.Stream = new PdfDictionary.PdfStream(bytes, content);
-            return content;
+            return bytes;
         }
 
         /// <summary>

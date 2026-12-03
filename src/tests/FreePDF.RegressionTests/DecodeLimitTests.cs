@@ -174,6 +174,104 @@ public class DecodeLimitTests
         AssertRefused(exception, "4 0", DefaultLimit);
     }
 
+    // Reading a page's content reads it: the page's streams stay as they are, and nothing is added to the document, so
+    // that reading pages again and again keeps nothing (Codex review of 4a8aa2e).
+    [Fact]
+    public void Reading_content_changes_no_stream_and_adds_nothing_to_the_document()
+    {
+        var data = Spaces(1 * MiB);
+        using var document = Open(PageFile(data), PdfDocumentOpenMode.Append);
+        int objects = document.Internals.GetAllObjects().Length;
+
+        for (int i = 0; i < 3; i++)
+            Assert.Empty(ContentReader.ReadContent(document.Pages[0]));
+
+        Assert.Equal(objects, document.Internals.GetAllObjects().Length);
+        var stream = (PdfDictionary)document.Internals.GetObject(new PdfObjectID(4))!;
+        Assert.NotNull(stream.Elements["/Filter"]);
+        Assert.Equal(data, stream.Stream!.Value);
+    }
+
+    // A page that lists a stream twice, refused when the two are joined: the stream is left as it was (Codex review).
+    [Fact]
+    public void A_refused_read_leaves_the_page_s_streams_as_they_were()
+    {
+        var data = Spaces(600 * 1024);
+        using var document = Open(PageFile(data, "[4 0 R 4 0 R]"), PdfDocumentOpenMode.Append, 1 * MiB);
+
+        AssertRefused(Assert.Throws<PdfReaderException>(() => ContentReader.ReadContent(document.Pages[0])), "4 0", 1 * MiB);
+
+        var stream = (PdfDictionary)document.Internals.GetObject(new PdfObjectID(4))!;
+        Assert.NotNull(stream.Elements["/Filter"]);
+        Assert.Equal(data, stream.Stream!.Value);
+    }
+
+    // The ASCIIHex filter dropped white space by moving the bytes of the stream itself (Codex review of 4a8aa2e).
+    [Fact]
+    public void Decoding_ASCIIHex_data_leaves_the_stream_s_bytes_as_they_are()
+    {
+        var data = Encoding.ASCII.GetBytes("30 20\n30>");
+        using var document = Open(PageFile(data, filter: "/Filter /ASCIIHexDecode"), PdfDocumentOpenMode.Import);
+        var stream = (PdfDictionary)document.Internals.GetObject(new PdfObjectID(4))!;
+
+        Assert.Equal("0 0", Encoding.ASCII.GetString(stream.Stream!.UnfilteredValue));
+        Assert.Equal(data, stream.Stream!.Value);
+    }
+
+    // ASCII data is judged by what it decodes to, also when that is exactly the limit (Codex review of 4a8aa2e).
+    [Theory]
+    [InlineData("/ASCIIHexDecode", "2020>", 2)]
+    [InlineData("/ASCIIHexDecode", "20 20\n>", 2)]
+    [InlineData("/ASCIIHexDecode", "202>", 2)]
+    [InlineData("/ASCII85Decode", "z~>", 4)]
+    [InlineData("/ASCII85Decode", "<~z z\n~>", 8)]
+    [InlineData("/ASCII85Decode", "@:E^~>", 3)]
+    public void ASCII_data_that_decodes_to_exactly_the_limit_is_decoded(string filter, string text, int length)
+    {
+        var data = Encoding.ASCII.GetBytes(text);
+        using var document = Open(PageFile(data, filter: "/Filter " + filter), PdfDocumentOpenMode.Import, length);
+
+        Assert.Equal(length, ((PdfDictionary)document.Internals.GetObject(new PdfObjectID(4))!).Stream!.UnfilteredValue.Length);
+    }
+
+    // One kept stream's filter stages together count against the limit, as for any other operation (Codex review).
+    [Theory]
+    [InlineData(6, false)]
+    [InlineData(7, true)]
+    public void Every_filter_stage_of_kept_content_counts(long limit, bool drawn)
+    {
+        // ASCIIHex of "2020>", which is ASCIIHex of two spaces: 5 bytes, then 2.
+        var data = Encoding.ASCII.GetBytes("323032303e>");
+        using var document = Open(PageFile(data, filter: "/Filter [/ASCIIHexDecode /ASCIIHexDecode]"), limit: limit);
+
+        if (drawn)
+            XGraphics.FromPdfPage(document.Pages[0]).Dispose();
+        else
+            AssertRefused(Assert.Throws<PdfReaderException>(() => XGraphics.FromPdfPage(document.Pages[0])), "4 0", limit);
+    }
+
+    // A page with many content streams is opened for drawing in time in proportion to them (Codex review of 4a8aa2e).
+    [Fact]
+    public void A_page_with_many_content_streams_is_drawn_on_in_proportionate_time()
+    {
+        // 120,000 streams took 8.9 s with a search through the streams before each one, and 0.09 s without (2026-12-03).
+        const int count = 120_000;
+        var objects = new List<string>
+        {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents [{string.Join(" ", Enumerable.Range(4, count).Select(n => $"{n} 0 R"))}] /Resources << >> >>",
+        };
+        for (int i = 0; i < count; i++)
+            objects.Add("<< /Length 1 >>\nstream\n \nendstream");
+        using var document = PdfReader.Open(new MemoryStream(TestPdf.Create(objects.ToArray())), PdfDocumentOpenMode.Modify);
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        XGraphics.FromPdfPage(document.Pages[0]).Dispose();
+
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(4), $"took {started.Elapsed}");
+    }
+
     // A page that lists one stream four times reads it four times: each time counts.
     [Fact]
     public void Each_reference_to_one_content_stream_counts()
@@ -330,18 +428,21 @@ public class DecodeLimitTests
             DrawOnEach(document);
     }
 
-    // A page with two content streams, the second inflating too far: the first is left as it was too.
-    [Fact]
-    public void A_refusal_leaves_every_content_stream_of_the_page_as_it_was()
+    // A page with two content streams, the second inflating too far: the first is left as it was too, also in ASCIIHex
+    // with white space, which the filter used to drop in place (Codex review of 4a8aa2e).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_refusal_leaves_every_content_stream_of_the_page_as_it_was(bool asciiHex)
     {
-        var small = Zlib(Encoding.ASCII.GetBytes("0 0 m 10 10 l S\n"));
+        var small = asciiHex ? Encoding.ASCII.GetBytes("30 20\n30>") : Zlib(Encoding.ASCII.GetBytes("0 0 m 10 10 l S\n"));
         var far = Spaces(2 * MiB);
         var file = Build(new[]
         {
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents [4 0 R 5 0 R] /Resources << >> >>",
-            Stream("/Filter /FlateDecode", small),
+            Stream(asciiHex ? "/Filter /ASCIIHexDecode" : "/Filter /FlateDecode", small),
             Stream(TwoFlate, far),
         }, small, far);
 

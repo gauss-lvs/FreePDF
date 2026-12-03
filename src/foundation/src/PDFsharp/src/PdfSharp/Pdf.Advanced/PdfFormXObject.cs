@@ -222,19 +222,14 @@ namespace PdfSharp.Pdf.Advanced
                 Elements.SetMatrix(Keys.Matrix, matrix);
             }
 
-            // Preserve filter because the content keeps unmodified.
-            PdfContent content = importPage.Contents.CreateSingleContent();
+            // The page's content is read without changing the page or adding to its document (FreePDF).
+            var bytes = importPage.JoinedContent();
 #if !DEBUG
-            content.Compressed = true;
+            bytes = Filters.Filtering.FlateDecode.Encode(bytes, importPage.Owner.Options.FlateEncodeMode);
+            Elements.SetName(PdfStream.Keys.Filter, "/FlateDecode");
 #endif
-            //var filter = content.Elements["/Filter"];
-            var filter = content.Elements.GetValue(PdfStream.Keys.Filter); // #US373
-            if (filter != null)
-                Elements[PdfStream.Keys.Filter] = filter.Clone(); // #US373: Should we expect references here?
-
-            // (no cloning needed because the bytes keep untouched)
-            Stream = content.Stream; // new PdfStream(bytes, this);
-            Elements.SetInteger("/Length", content.Stream!.Value.Length);
+            Stream = new PdfStream(bytes, this);
+            Elements.SetInteger("/Length", bytes.Length);
         }
 
         public void SetTypeKeys()
