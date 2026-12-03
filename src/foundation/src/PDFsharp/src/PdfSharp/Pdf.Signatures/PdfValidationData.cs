@@ -263,12 +263,18 @@ namespace PdfSharp.Pdf.Signatures
             return result.Count > 0 ? result : [leaf];
         }
 
+        // No data is refused on every platform, as the loader of .NET 9 and later does: before it, new X509Certificate2 gave
+        // an empty certificate on Windows, which a signature check then failed on (a DSS stream without data).
         internal static X509Certificate2 LoadCertificate(byte[] der)
+        {
+            if (der.Length == 0)
+                throw new CryptographicException("A certificate without data cannot be loaded.");
 #if NET9_0_OR_GREATER
-            => X509CertificateLoader.LoadCertificate(der);
+            return X509CertificateLoader.LoadCertificate(der);
 #else
-            => new(der);
+            return new(der);
 #endif
+        }
 
         static bool IsSelfIssued(X509Certificate2 certificate)
             => certificate.SubjectName.RawData.AsSpan().SequenceEqual(certificate.IssuerName.RawData);
