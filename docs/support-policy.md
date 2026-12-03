@@ -242,7 +242,11 @@ typed objects and had two known limits, which are closed: an array that is a
 page's /MediaBox and also its /Annots could pass a later change, and the
 values FreePDF sets when it opens a file (the /Parent, /Prev and /Last of a
 bookmark, and the /SigFlags of a form that is an object of its own) were not
-compared. After a signature, /SigFlags may only gain the flags a new
+compared. It reads each revision as viewers do: an object that a newer
+cross-reference section marks free, or whose number it gives another
+generation, is gone; strings are compared by their bytes and numbers by their
+value. Up to 7.18.1 such an update, which can empty a signed page, could pass
+as Valid. After a signature, /SigFlags may only gain the flags a new
 signature sets. The walks of one check over the objects share one budget: 64
 steps for each entry of the objects compared, and a million more. A file that
 needs more is not judged: its signatures are Indeterminate, and FreePDF does

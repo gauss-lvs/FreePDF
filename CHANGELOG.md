@@ -37,6 +37,20 @@
 - After a signature, the form's /SigFlags may only gain the flags a new signature sets (1 and 2). Clearing a flag or
   setting another is a change, and a missing or null entry counts as 0; any value passed.
 - An object that a later revision removes while the file still refers to it counts as changed.
+- The signature check reads each revision as viewers do. An object that a newer cross-reference section marks free,
+  or whose number it gives another generation, is gone from that revision: FreePDF kept the older section's object,
+  so an update that emptied a signed page this way left the signature Valid. A string is compared by its bytes as the
+  file has them, not as text: `<FEFF0000FF00>` and `<FFFE000000FF>` read as the same UTF-16 text, but as an image's
+  colour table one is green and the other blue. A number is compared by its value, not as FreePDF writes it with
+  seven decimals: a form's /Matrix changed from 0.00000001 to 0.00000004 passed. Values written another way stay the
+  same: a real for an equal integer, a hex string for a literal one, the keys of a dictionary in another order. 7.10.1
+  to 7.18.1 reported these changes as Valid.
+- Check boxes and radio buttons that share one dictionary of appearance states: the reader types that dictionary
+  once when it opens the file, not once for each widget. 4,000 widgets sharing 50,000 states (1.4 MB) took 11 seconds
+  to open in 7.18.1, and every 7.x release was affected; they take 0.3 seconds now. The signature check also lists
+  such a dictionary once (81 seconds to check in 7.18.1, 1.7 now), and looks up the names a /Lock or FieldMDP
+  transform lists instead of comparing each field with each name (30,000 fields and 30,000 names: 15 seconds in
+  7.18.1, 2.5 now).
 - The changes are judged in the order of their object numbers. When an update makes several, the reason may name
   another part of the same change: for example the page's /Annots instead of the form's /Fields for a new field.
 - What the fields a signature locks, or the visible empty signature widgets, draw in common (a font, its widths, a
@@ -46,7 +60,8 @@
   compared, and a million more. Beyond it the signature is Indeterminate, and an Append save of the file is refused
   with a `PdfReaderException`. Each walk had its own limit and its own outcome. An ordinary file needs a few steps
   for each entry; what the budget stops is a shape that makes a walk repeat, such as a page tree that is one chain of
-  thousands of nodes, which each page climbs for the attributes it inherits. A visible empty signature widget's
+  thousands of nodes, which each page climbs for the attributes it inherits. A direct dictionary that many pages
+  inherit, such as their /Resources, is walked once for all of them. A visible empty signature widget's
   appearance is now walked to the end: beyond 10,000 objects it counted as changed, also when nothing in it was.
 - The signature check opens the file and the earlier revisions it reads on their own within one budget for the
   cross-reference and object streams they decode while they are opened (and the metadata streams of an encrypted
