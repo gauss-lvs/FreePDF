@@ -140,5 +140,11 @@ namespace PdfSharp.Pdf.IO
         /// its time limit.
         /// </summary>
         internal ReadInterrupt? Interrupt { get; set; }
+
+        /// <summary>
+        /// Keeps a copy of the objects as parsed, before they are typed, in <see cref="PdfDocument.ParsedObjects"/>
+        /// (FreePDF). The signature verifier compares revisions on it.
+        /// </summary>
+        internal bool KeepParsedObjects { get; set; }
     }
 }

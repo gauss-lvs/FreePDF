@@ -497,6 +497,10 @@ namespace PdfSharp.Pdf.IO
 
                 RereadUnicodeStrings();
 
+                // Nothing is typed yet: the catalog and the pages are typed below.
+                if (_options.KeepParsedObjects)
+                    _document.ParsedObjects = PdfParsedObjects.Record(_document);
+
                 if (parser.RepairedCrossReferences)
                     _document.RepairedWhileReading = true;
 

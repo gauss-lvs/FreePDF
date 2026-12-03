@@ -213,6 +213,12 @@ namespace PdfSharp.Pdf
         internal PdfIncrementalUpdate? IncrementalUpdate { get; set; }
 
         /// <summary>
+        /// Gets the objects of the file as the reader parsed them, before they were typed; only when the reader options
+        /// asked to keep them (the signature verifier does).
+        /// </summary>
+        internal PdfParsedObjects? ParsedObjects { get; set; }
+
+        /// <summary>
         /// Gets whether the reader repaired the file while opening it: it rebuilt or corrected the cross-reference
         /// information, or determined a stream's length from 'endstream' because /Length was missing or wrong.
         /// </summary>

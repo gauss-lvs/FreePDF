@@ -123,23 +123,10 @@ public class SignedFileMutationTests
 
     static string Key(Row row) => $"{row.Fixture} | {row.Object} | {row.What}";
 
-    // Changes that are not seen in 7.10.1, a documented limit (docs/support-policy.md): values that FreePDF sets when
-    // it opens a file, so that both revisions have the same one. A change that is seen later must leave this list, and
-    // no other change may join it.
-    static readonly HashSet<string> KnownUnseen = new(new (string Fixture, int Object, string[] What)[]
-    {
-        // The pointers of bookmarks that lead back or to the last one: /Last, /Parent and /Prev. (/First, /Next and
-        // /Count are compared.) And a colour component above 1, which is read as 1.
-        ("kinds", 10, ["/Last 12 -> 13", "/Last 0 -> 1"]),
-        ("kinds", 11, ["/Parent 10 -> 11", "/Parent 0 -> 1", "/Last 13 -> 14", "/Last 0 -> 1", "/C 1 -> 2"]),
-        ("kinds", 12, ["/Parent 10 -> 11", "/Parent 0 -> 1", "/Prev 11 -> 12", "/Prev 0 -> 1"]),
-        ("kinds", 13, ["/Parent 11 -> 12", "/Parent 0 -> 1"]),
-        // The /SigFlags of a form that is an object of its own (the one that signing makes for a file without a form).
-        ("simple page", 10, ["/SigFlags 3 -> 4"]),
-        ("shared content", 12, ["/SigFlags 3 -> 4"]),
-        ("shared content array", 12, ["/SigFlags 3 -> 4"]),
-        ("nested pages", 13, ["/SigFlags 3 -> 4"]),
-    }.SelectMany(known => known.What.Select(what => $"{known.Fixture} | {known.Object} | {what}")));
+    // Changes that are not seen: none since 7.19.0, which compares the file as parsed. 7.10.1 to 7.18.1 had 17 (a
+    // documented limit): bookmark pointers and colours that opening the file sets (/Last, /Parent, /Prev, /C), and the
+    // /SigFlags of a form that is an object of its own, which a rule let change to any value.
+    static readonly HashSet<string> KnownUnseen = [];
 
     [Fact]
     public async Task A_changed_value_of_a_certified_file_is_seen()
