@@ -97,8 +97,9 @@ namespace PdfSharp.Pdf.Signatures
 
         /// <summary>
         /// Gets the number of bytes reserved for the signature time-stamp token; set it when creating the signer. The
-        /// default, 16384, holds a token with its authority's certificate chain. Saving fails if a token is larger. An
-        /// authority with an SLH-DSA key sends a token of about 17 KB or more.
+        /// default, 16384, holds a token with its authority's certificate chain. Saving fails if a token is larger. A
+        /// token with SLH-DSA signatures can be: about 17 KB when the authority's certificate is also signed with
+        /// SLH-DSA-SHA2-128s.
         /// </summary>
         public int TimeStampReserve
         {

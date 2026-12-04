@@ -233,8 +233,9 @@ SLH-DSA sets. Such a signature also signs its algorithms in the
 CMSAlgorithmProtection attribute (RFC 6211), as RFC 9882 recommends. The
 signer makes room for the larger signatures itself (an
 ML-DSA-65 signature with its certificate takes about 9 KB). A time-stamp
-authority with an SLH-DSA key sends a token of about 17 KB or more, so raise
-`TimeStampReserve` for one. A PDF viewer that does not know these algorithms
+token with SLH-DSA signatures can exceed the default `TimeStampReserve`: one
+whose authority certificate is also signed with SLH-DSA-SHA2-128s takes about
+17 KB, so raise the reserve for such an authority. A PDF viewer that does not know these algorithms
 cannot check the signature; `PdfSignatureVerifier` can.
 
 The signer calls the authority while the document is saved, so prefer
