@@ -287,7 +287,10 @@ update that changes more than form fields, signatures and validation data
 (a comment, for example) is reported as `UnexpectedChange`. `Status` is `Valid`,
 `Invalid` (changed bytes, a revoked certificate, a forbidden change) or
 `Indeterminate` (trust, revocation or later changes not established as
-harmless), with the reasons. It is a technical
+harmless), with the reasons. A signature or time-stamp that signs its
+algorithms in a CMSAlgorithmProtection attribute (RFC 6211) must use them: a
+signature or document time-stamp that names others there is `Invalid`, and
+such a signature time-stamp is not used. It is a technical
 check: EU trusted lists, qualified status and signature policies are not
 checked. Time-stamps are checked on .NET 8 or later.
 

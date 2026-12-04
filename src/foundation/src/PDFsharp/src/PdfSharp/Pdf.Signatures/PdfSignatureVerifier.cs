@@ -706,6 +706,12 @@ namespace PdfSharp.Pdf.Signatures
                 result._reasons.Add("The signer's certificate is not in the CMS.");
                 return (cms, signerInfo, null);
             }
+            // A mismatch fails the signature whether or not this platform can check its algorithm.
+            if (AlgorithmProtectionMismatch(contents, "The signature") is { } mismatch)
+            {
+                result._reasons.Add(mismatch);
+                return (cms, signerInfo, null);
+            }
             if (PostQuantumSupport.MissingAlgorithm(SignerSignatureAlgorithm(contents)) is { } missing)
             {
                 result._reasons.Add(NotCheckableReason("The signature", missing));
@@ -742,6 +748,11 @@ namespace PdfSharp.Pdf.Signatures
 #if NET8_0_OR_GREATER
             try
             {
+                if (AlgorithmProtectionMismatch(attribute.Values[0].RawData, "The signature time-stamp") is { } mismatch)
+                {
+                    result._reasons.Add(mismatch);
+                    return null;
+                }
                 if (TokenAlgorithmMissing(attribute.Values[0].RawData) is { } missing)
                 {
                     result._reasons.Add(NotCheckableReason("The signature time-stamp", missing));
@@ -783,6 +794,11 @@ namespace PdfSharp.Pdf.Signatures
 #if NET8_0_OR_GREATER
             try
             {
+                if (AlgorithmProtectionMismatch(contents, "The document time-stamp") is { } mismatch)
+                {
+                    result._reasons.Add(mismatch);
+                    return null;
+                }
                 if (TokenAlgorithmMissing(contents) is { } missing)
                 {
                     result._reasons.Add(NotCheckableReason("The document time-stamp", missing));
@@ -826,9 +842,25 @@ namespace PdfSharp.Pdf.Signatures
         // Rfc3161TimestampToken.TryDecode already.
         static string? TokenAlgorithmMissing(byte[] token) => PostQuantumSupport.MissingAlgorithm(SignerSignatureAlgorithm(token));
 
-        // The signatureAlgorithm OID of the first SignerInfo of a CMS SignedData (RFC 5652 5.1, 5.3), read from its bytes
-        // (SignerInfo.SignatureAlgorithm is not in netstandard2.0); null when the bytes are not one.
+        // The signatureAlgorithm OID of the first SignerInfo of a CMS SignedData; null when the bytes are not one.
         static string? SignerSignatureAlgorithm(byte[] contentInfo)
+        {
+            if (ReadSignerInfo(contentInfo) is not { } signerInfo)
+                return null;
+            try
+            {
+                return new AsnReader(signerInfo.Signature, AsnEncodingRules.BER).ReadSequence().ReadObjectIdentifier();
+            }
+            catch (AsnContentException)
+            {
+                return null;
+            }
+        }
+
+        // The encoded digestAlgorithm, signedAttrs (null when there are none) and signatureAlgorithm of the first
+        // SignerInfo of a CMS SignedData (RFC 5652 5.1, 5.3), read from its bytes (SignerInfo.SignatureAlgorithm is not in
+        // netstandard2.0); null when the bytes are not one.
+        static (ReadOnlyMemory<byte> Digest, ReadOnlyMemory<byte>? SignedAttributes, ReadOnlyMemory<byte> Signature)? ReadSignerInfo(byte[] contentInfo)
         {
             try
             {
@@ -843,15 +875,109 @@ namespace PdfSharp.Pdf.Signatures
                 var signerInfo = signedData.ReadSetOf().ReadSequence();
                 signerInfo.ReadInteger();                                       // version
                 signerInfo.ReadEncodedValue();                                  // sid
-                signerInfo.ReadSequence();                                      // digestAlgorithm
+                var digest = signerInfo.ReadEncodedValue();
+                ReadOnlyMemory<byte>? signedAttributes = null;
                 if (signerInfo.PeekTag().HasSameClassAndValue(new Asn1Tag(TagClass.ContextSpecific, 0)))
-                    signerInfo.ReadEncodedValue();                              // signedAttrs
-                return signerInfo.ReadSequence().ReadObjectIdentifier();
+                    signedAttributes = signerInfo.ReadEncodedValue();
+                return (digest, signedAttributes, signerInfo.ReadEncodedValue());
             }
             catch (AsnContentException)
             {
                 return null;
             }
+        }
+
+        // id-aa-CMSAlgorithmProtection (RFC 6211).
+        const string AlgorithmProtectionOid = "1.2.840.113549.1.9.52";
+
+        // The CMSAlgorithmProtection attribute a SignerInfo signs (RFC 6211): when there is one, its digest and signature
+        // algorithms must be the SignerInfo's own, or the signature fails (3.1). Null when there is none or it matches;
+        // otherwise the reason, which starts with what, for example "The signature".
+        static string? AlgorithmProtectionMismatch(byte[] contentInfo, string what)
+        {
+            if (ReadSignerInfo(contentInfo) is not { SignedAttributes: { } signedAttributes } signerInfo)
+                return null;
+            try
+            {
+                var values = new List<ReadOnlyMemory<byte>>();
+                bool present = false;
+                var attributes = new AsnReader(signedAttributes, AsnEncodingRules.BER).ReadSetOf(new Asn1Tag(TagClass.ContextSpecific, 0));
+                while (attributes.HasData)
+                {
+                    var attribute = attributes.ReadSequence();
+                    if (attribute.ReadObjectIdentifier() != AlgorithmProtectionOid)
+                        continue;
+                    present = true;
+                    var set = attribute.ReadSetOf();
+                    while (set.HasData)
+                        values.Add(set.ReadEncodedValue());
+                }
+                if (!present)
+                    return null;
+                // One attribute with one value (RFC 6211 2).
+                if (values.Count != 1)
+                    return $"{what} has {values.Count} CMSAlgorithmProtection values; RFC 6211 allows one.";
+
+                var protection = new AsnReader(values[0], AsnEncodingRules.BER).ReadSequence();
+                var digest = AlgorithmKey(new AsnReader(signerInfo.Digest, AsnEncodingRules.BER).ReadSequence());
+                if (AlgorithmKey(protection.ReadSequence()) != digest)
+                    return $"{what}'s CMSAlgorithmProtection attribute names another digest algorithm than its SignerInfo (RFC 6211).";
+                // signatureAlgorithm [1], and no macAlgorithm [2]: that one is for AuthenticatedData.
+                var signatureTag = new Asn1Tag(TagClass.ContextSpecific, 1);
+                var signature = AlgorithmKey(new AsnReader(signerInfo.Signature, AsnEncodingRules.BER).ReadSequence());
+                if (!protection.HasData || !protection.PeekTag().HasSameClassAndValue(signatureTag)
+                    || AlgorithmKey(protection.ReadSequence(signatureTag)) != signature || protection.HasData)
+                {
+                    return $"{what}'s CMSAlgorithmProtection attribute names another signature algorithm than its SignerInfo (RFC 6211).";
+                }
+                return null;
+            }
+            catch (AsnContentException)
+            {
+                return $"{what}'s CMSAlgorithmProtection attribute cannot be read.";
+            }
+        }
+
+        // The contents of an AlgorithmIdentifier as a key that is the same for the same algorithm (RFC 6211 3):
+        // - NULL parameters count as none: RFC 6211 leaves that to the implementer, and RFC 3370 allows both for digests.
+        // - RSASSA-PSS parameters count with their defaults filled in: a default field compares as identical whether it is
+        //   written out or not.
+        // - Other parameters compare by their encoded bytes.
+        static string AlgorithmKey(AsnReader identifier)
+        {
+            var oid = identifier.ReadObjectIdentifier();
+            string parameters = "";
+            if (identifier.HasData && identifier.PeekTag().HasSameClassAndValue(Asn1Tag.Null))
+                identifier.ReadNull();
+            else if (identifier.HasData && oid == "1.2.840.113549.1.1.10")
+                parameters = PssKey(identifier.ReadSequence());
+            else if (identifier.HasData && oid == "1.2.840.113549.1.1.8")
+                parameters = AlgorithmKey(identifier.ReadSequence());           // MGF1: the hash's AlgorithmIdentifier
+            else if (identifier.HasData)
+                parameters = BitConverter.ToString(identifier.ReadEncodedValue().ToArray());
+            identifier.ThrowIfNotEmpty();
+            return parameters.Length == 0 ? oid : $"{oid}({parameters})";
+        }
+
+        // RSASSA-PSS-params (RFC 4055 3.1) with the defaults of the fields it leaves out: hashAlgorithm [0] SHA-1,
+        // maskGenAlgorithm [1] MGF1 with SHA-1, saltLength [2] 20, trailerField [3] 1.
+        static string PssKey(AsnReader fields)
+        {
+            var values = new[] { "1.3.14.3.2.26", "1.2.840.113549.1.1.8(1.3.14.3.2.26)", "14", "01" };
+            for (int field = 0; field < values.Length; field++)
+            {
+                var tag = new Asn1Tag(TagClass.ContextSpecific, field, isConstructed: true);
+                if (!fields.HasData || fields.PeekTag() != tag)
+                    continue;
+                var value = fields.ReadSequence(tag);
+                if (field < 2)
+                    values[field] = AlgorithmKey(value.ReadSequence());
+                else
+                    values[field] = BitConverter.ToString(value.ReadIntegerBytes().ToArray());
+                value.ThrowIfNotEmpty();
+            }
+            fields.ThrowIfNotEmpty();
+            return string.Join(",", values);
         }
 
         static string NotCheckableReason(string what, string algorithm)

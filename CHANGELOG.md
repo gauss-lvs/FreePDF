@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The signature verifier checks the CMSAlgorithmProtection attribute (RFC 6211) of a signature or time-stamp that
+  signs one: its digest and signature algorithms must be the ones the SignerInfo uses. A signature or document
+  time-stamp that names others there is Invalid; it was Valid, since neither .NET nor OpenSSL 3.5 checks the
+  attribute. A signature time-stamp with such an attribute is not used, so its signature is at best Indeterminate.
+  Absent and NULL parameters compare as the same, and so do an RSASSA-PSS field left at its default and the same
+  field written out. Signatures without the attribute are unchanged.
 - The signature verifier checks certificate, CRL and OCSP signatures made with ML-DSA-44, -65 and -87 (RFC 9881)
   and with the twelve SLH-DSA parameter sets, where .NET has the algorithm, and RSASSA-PSS with the parameters
   .NET verifies (MGF1 with the signature's hash, a salt as long as the hash). It knew RSA with PKCS #1 v1.5 and
