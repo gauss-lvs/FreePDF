@@ -891,8 +891,17 @@ namespace PdfSharp.Pdf.Content.Objects
             return Value;
         }
 
-        // Followed by a space, as numbers and names are, so that the next token stays apart. The BI and ID operators
-        // write their literals themselves.
+        internal override void WriteObject(ContentWriter writer)
+        {
+            writer.WriteRaw(Value);
+        }
+    }
+
+    // The keyword true, false or null as an operand (ISO 32000-1 7.3.2 and 7.3.9). A CLiteral to callers, but written
+    // with a space after it, as numbers and names are, so that the next token stays apart. A literal that a caller
+    // builds is written exactly as it is.
+    sealed class CKeyword(string keyword) : CLiteral(keyword)
+    {
         internal override void WriteObject(ContentWriter writer)
         {
             writer.WriteRaw(Value);

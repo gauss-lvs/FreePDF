@@ -18,8 +18,10 @@
   between `BX` and `EX`) with its operands, as an operator of the new `OpCodeName.Unknown` that keeps its name, and
   writes it back unchanged; it threw a `NullReferenceException`. `OpCodes.OperatorFromName` gives such an operator
   for a name it does not know; it returned null. Text extraction still skips them. The keywords `true`, `false` and
-  `null` are operands (7.3.2, 7.3.9), as `CLiteral`, which `ToContent()` now follows with a space as it does numbers
-  and names. In a `TJ` array, text extraction skipped such a keyword as an operator and lost the strings before it.
+  `null` are operands (7.3.2, 7.3.9), as a `CLiteral`; in a `TJ` array, text extraction skipped such a keyword as an
+  operator and lost the strings before it. An array may follow other operands, as such an operator may take them in
+  any order; the parser threw a `ContentReaderException` ("Array within array..."), and text extraction lost the
+  rest of the stream.
 - An operator is every regular character up to the next white-space or delimiter (7.2.2), so `d0` and `d1` (the
   glyph metrics of a Type 3 font) and operators with `_` or a digit read whole. They were cut at the `_` or digit:
   `750 0 d0` read as the `d` operator and a stray number.

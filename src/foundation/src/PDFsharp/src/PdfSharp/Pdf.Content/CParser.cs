@@ -183,7 +183,7 @@ namespace PdfSharp.Pdf.Content
                         // 32000-1 7.3.2 and 7.3.9) that an operator may take.
                         if (_lexer.Token is "true" or "false" or "null")
                         {
-                            _operands.Add(new CLiteral(_lexer.Token));
+                            _operands.Add(new CKeyword(_lexer.Token));
                             break;
                         }
                         var known = CreateOperator();
@@ -195,13 +195,21 @@ namespace PdfSharp.Pdf.Content
                         break;
 
                     case CSymbol.BeginArray:
+                        // An array may follow other operands, as an operator this library does not know may take
+                        // them in any order. The array's elements are read into a list of their own, so the operands
+                        // before it stay as they are.
                         var array = new CArray();
-                        if (_operands.Count != 0)
-                            ContentReaderDiagnostics.ThrowContentReaderException("Array within array...");
-
-                        ParseArray(array);
-                        array.Add(_operands);
-                        _operands.Clear();
+                        var before = _operands;
+                        _operands = new CSequence();
+                        try
+                        {
+                            ParseArray(array);
+                            array.Add(_operands);
+                        }
+                        finally
+                        {
+                            _operands = before;
+                        }
                         _operands.Add(array);
                         break;
 
@@ -304,7 +312,7 @@ namespace PdfSharp.Pdf.Content
             return current;
         }
 
-        readonly CSequence _operands = new();
+        CSequence _operands = new();
         PdfPage _page = null!;
         readonly CLexer _lexer;
     }

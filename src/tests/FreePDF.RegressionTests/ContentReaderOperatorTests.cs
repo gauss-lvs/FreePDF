@@ -63,6 +63,45 @@ public class ContentReaderOperatorTests
         Assert.Equal(written, again.ToContent());
     }
 
+    // An operator that this library does not know may take an array after other operands; the parser refused that
+    // ("Array within array..."), and text extraction lost the rest of the stream.
+    [Theory]
+    [InlineData("BX true [1] vendor_op EX", "BX:BX:0 vendor_op:Unknown:2 EX:EX:0", "true [1]")]
+    [InlineData("BX 1 [2] vendor_op EX", "BX:BX:0 vendor_op:Unknown:2 EX:EX:0", "[2]")]
+    // The writer puts no space next to a bracket.
+    [InlineData("BX [1 [2] 3] /A [4] vendor_op EX", "BX:BX:0 vendor_op:Unknown:3 EX:EX:0", "[1[2]3]/A [4]")]
+    public void An_array_may_follow_other_operands(string content, string expected, string operands)
+    {
+        var sequence = Read(content);
+        var written = sequence.ToContent();
+
+        Assert.Equal(expected, String.Join(" ", Operators(sequence).Select(Describe)));
+        Assert.Contains(operands, written);
+        var again = Read(written);
+        Assert.Equal(expected, String.Join(" ", Operators(again).Select(Describe)));
+        Assert.Equal(written, again.ToContent());
+    }
+
+    [Theory]
+    [InlineData("BX true [1] vendor_op EX ")]
+    [InlineData("BX 1 [2] vendor_op EX ")]
+    public void Text_extraction_reads_on_after_an_array_that_follows_other_operands(string compatibility)
+    {
+        var page = TextPdf.Page(compatibility + "BT /F1 12 Tf 72 700 Td (kept) Tj ET",
+            TextPdf.Standard("/Helvetica", _ => new PdfName("/WinAnsiEncoding")));
+
+        Assert.Equal("kept", TextPdf.Text(page));
+    }
+
+    // A literal that a caller builds is written exactly as it is, also inline image data.
+    [Fact]
+    public void A_literal_is_written_as_it_is()
+    {
+        var sequence = new CSequence { new CLiteral("BI /W 1 /H 1 /BPC 8 /CS /G ID "), new CLiteral("\0 EI\n") };
+
+        Assert.Equal("BI /W 1 /H 1 /BPC 8 /CS /G ID \0 EI\n", sequence.ToContent());
+    }
+
     // Text extraction skipped a keyword as an operator it does not know, and with it the strings before it in a TJ
     // array.
     [Fact]
