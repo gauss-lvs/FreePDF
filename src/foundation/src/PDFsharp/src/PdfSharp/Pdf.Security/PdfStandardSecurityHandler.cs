@@ -33,7 +33,8 @@ namespace PdfSharp.Pdf.Security
 
         void SetDefaultEncryption()
         {
-            SetEncryptionToV4UsingAES(); // Initialize with the most recent encryption method not requiring PDF 2.0.
+            // AES-256 (PDF 2.0). It was V4UsingAES, AES-128 with the PDF 1.x key derivation, until FreePDF 7.20.
+            SetEncryptionToV5();
         }
 
         /// <summary>
@@ -152,6 +153,17 @@ namespace PdfSharp.Pdf.Security
         public void SetEncryptionToV5(bool encryptMetadata = true)
         {
             SetEncryptionFieldToV5().Initialize(encryptMetadata);
+
+            // Version 5 has one crypt filter method, AESV3 (ISO 32000-2 7.6.5). A document read with version 4 keeps
+            // the crypt filters of that encryption, and StdCF is not always the only one.
+            var cryptFilters = (PdfCryptFilters?)Elements.GetValue(PdfSecurityHandler.Keys.CF);
+            if (cryptFilters is null)
+                return;
+            foreach (var (_, cryptFilter) in cryptFilters.GetCryptFilters().ToList())
+            {
+                cryptFilter.Initialize(this);
+                cryptFilter.SetMethodToAESForV5();
+            }
         }
 
         PdfEncryptionV1To4 SetEncryptionFieldToV1To4()
@@ -601,6 +613,9 @@ namespace PdfSharp.Pdf.Security
             Elements[PdfSecurityHandler.Keys.Filter] = new PdfName("/Standard");
 
             GetEncryption().PrepareEncryptionForSaving(UserPassword, OwnerPassword);
+
+            // The caller can have lowered the version after choosing the encryption.
+            Document.SetRequiredVersion(GetEncryption().RequiredVersion);
 
             // Load and prepare crypt filters.
             LoadCryptFilters(false);
@@ -1268,7 +1283,7 @@ namespace PdfSharp.Pdf.Security
             None = PdfDefaultEncryption.None,
 
             /// <summary>
-            /// Use V4UsingAES, the most recent encryption method not requiring PDF 2.0.
+            /// Use V5 (AES-256, PDF 2.0). Until FreePDF 7.20 this was V4UsingAES (AES-128); use that for readers without AES-256.
             /// </summary>
             Default = PdfDefaultEncryption.Default,
 

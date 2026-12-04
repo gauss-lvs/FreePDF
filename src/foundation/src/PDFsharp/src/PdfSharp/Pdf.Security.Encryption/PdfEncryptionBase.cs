@@ -66,6 +66,21 @@ namespace PdfSharp.Pdf.Security.Encryption
 
         protected PdfStandardSecurityHandler SecurityHandler;
 
+        /// <summary>
+        /// The lowest PDF version the chosen encryption needs, or 0 for an encryption read from a file. Saving raises
+        /// the document's version to it again, because the caller can lower the version after choosing the encryption.
+        /// </summary>
+        public int RequiredVersion { get; private set; }
+
+        /// <summary>
+        /// Records the PDF version the chosen encryption needs and raises the document's version to it.
+        /// </summary>
+        protected void RequireVersion(int version)
+        {
+            RequiredVersion = version;
+            SecurityHandler.Document.SetRequiredVersion(version);
+        }
+
         public int? VersionValue { get; protected set; }
 
         public int? RevisionValue { get; protected set; }

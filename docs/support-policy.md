@@ -36,7 +36,8 @@ GDI+ or WPF on the host and are not covered by the cross-platform pixel comparis
 The release gates cover drawing and text with explicit font resolution and
 with installed TrueType fonts found without a font resolver (Core build),
 paragraph/table layout and PDF/RTF generation, page import/merge/stamping,
-attachments, AES-128/256 password encryption, and new detached CMS signatures
+attachments, AES-128/256 password encryption (AES-256 by default since 7.20.0),
+and new detached CMS signatures
 using SHA-256/384/512. Original PDF/A-1b, 2b and 3b fixtures are independently
 validated. PDF/A conformance is a property of each output document; validate
 your own output, fonts and images before archival use. Since 7.8.0, PDF/A-1 CID
