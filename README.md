@@ -229,7 +229,9 @@ is tested on .NET 10. Use `PdfMessageDigestType.SHA512`. RFC 9882 and RFC 9814
 need a digest with at least twice as many bits as the key's security level, so
 the signer refuses SHA-1 for every such key, SHA-256 for ML-DSA-65, ML-DSA-87
 and the 192 and 256-bit SLH-DSA sets, and SHA-384 for ML-DSA-87 and the 256-bit
-SLH-DSA sets. The signer makes room for the larger signatures itself (an
+SLH-DSA sets. Such a signature also signs its algorithms in the
+CMSAlgorithmProtection attribute (RFC 6211), as RFC 9882 recommends. The
+signer makes room for the larger signatures itself (an
 ML-DSA-65 signature with its certificate takes about 9 KB). A time-stamp
 authority with an SLH-DSA key sends a token of about 17 KB or more, so raise
 `TimeStampReserve` for one. A PDF viewer that does not know these algorithms

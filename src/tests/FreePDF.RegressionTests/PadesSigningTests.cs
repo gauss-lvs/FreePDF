@@ -258,7 +258,7 @@ public class PadesSigningTests
     /// <summary>
     /// The last signature's CMS, checked against the bytes its /ByteRange covers, and its /SubFilter.
     /// </summary>
-    static (SignedCms Cms, string SubFilter) ReadSignature(byte[] pdf)
+    internal static (SignedCms Cms, string SubFilter) ReadSignature(byte[] pdf)
     {
         var text = new string(pdf.Select(b => (char)b).ToArray());
         var range = Regex.Matches(text, @"/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]").Cast<Match>().Last();

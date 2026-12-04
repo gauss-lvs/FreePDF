@@ -5,6 +5,9 @@
 using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+#if NET10_0_OR_GREATER
+using System.Security.Cryptography.Pkcs;
+#endif
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Signatures;
 using Xunit;
@@ -59,15 +62,15 @@ public class PostQuantumSignerTests
 
 #if NET10_0_OR_GREATER
     // ML-DSA-44 with SHA-256, the weakest digest it allows, and ML-DSA-87 with SHA-512: each signature fits the space the
-    // signer reserved for it, and the verifier finds it valid.
+    // signer reserved for it, the verifier finds it valid, and its algorithms are protected.
     [KeyAlgorithmFact(TestKeyAlgorithm.MLDsa65)]
     public async Task ML_DSA_44_and_ML_DSA_87_signatures_are_valid()
     {
         using var small = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa44);
         using var large = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa87);
 
-        await SignedAndValid(new CertificateRequest("CN=FreePDF ML-DSA-44", small), PdfMessageDigestType.SHA256);
-        await SignedAndValid(new CertificateRequest("CN=FreePDF ML-DSA-87", large), PdfMessageDigestType.SHA512);
+        AlgorithmsAreProtected(await SignedAndValid(new CertificateRequest("CN=FreePDF ML-DSA-44", small), PdfMessageDigestType.SHA256));
+        AlgorithmsAreProtected(await SignedAndValid(new CertificateRequest("CN=FreePDF ML-DSA-87", large), PdfMessageDigestType.SHA512));
     }
 
     // SLH-DSA-SHA2-256f has the largest signature of all parameter sets, 49,856 bytes.
@@ -76,12 +79,60 @@ public class PostQuantumSignerTests
     {
         using var key = SlhDsa.GenerateKey(SlhDsaAlgorithm.SlhDsaSha2_256f);
 
-        await SignedAndValid(new CertificateRequest("CN=FreePDF SLH-DSA-SHA2-256f", key), PdfMessageDigestType.SHA512);
+        AlgorithmsAreProtected(await SignedAndValid(new CertificateRequest("CN=FreePDF SLH-DSA-SHA2-256f", key), PdfMessageDigestType.SHA512));
+    }
+
+    // The attribute goes with post-quantum keys only, so other signatures stay as they were.
+    [Fact]
+    public async Task An_RSA_signature_has_no_algorithm_protection_attribute()
+    {
+        using var key = RSA.Create(2048);
+
+        var cms = await SignedAndValid(new CertificateRequest("CN=FreePDF RSA", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1),
+            PdfMessageDigestType.SHA256);
+
+        Assert.DoesNotContain(cms.SignerInfos[0].SignedAttributes.Cast<CryptographicAttributeObject>(), a => a.Oid.Value == AlgorithmProtectionOid);
+    }
+
+    const string AlgorithmProtectionOid = "1.2.840.113549.1.9.52";
+
+    // RFC 9882 says the CMSAlgorithmProtection attribute (RFC 6211) SHOULD be signed with ML-DSA: one signed attribute
+    // with one value, a copy of the SignerInfo's digestAlgorithm and, tagged [1] IMPLICIT, of its signatureAlgorithm.
+    // .NET and OpenSSL 3.5 do not check it, so the test compares the bytes.
+    static void AlgorithmsAreProtected(SignedCms cms)
+    {
+        var signerInfo = new AsnReader(cms.Encode(), AsnEncodingRules.BER).ReadSequence();     // ContentInfo
+        signerInfo.ReadObjectIdentifier();
+        var signedData = signerInfo.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true)).ReadSequence();
+        signedData.ReadInteger();                                                               // version
+        signedData.ReadSetOf();                                                                 // digestAlgorithms
+        signedData.ReadSequence();                                                              // encapContentInfo
+        while (signedData.PeekTag().TagClass == TagClass.ContextSpecific)
+            signedData.ReadEncodedValue();                                                      // certificates, crls
+        var info = signedData.ReadSetOf().ReadSequence();
+        info.ReadInteger();                                                                     // version
+        info.ReadEncodedValue();                                                                // sid
+        var digestAlgorithm = info.ReadEncodedValue().ToArray();
+        info.ReadEncodedValue();                                                                // signedAttrs
+        var signatureAlgorithm = new AsnReader(info.ReadEncodedValue(), AsnEncodingRules.DER).ReadSequence();
+
+        var expected = new AsnWriter(AsnEncodingRules.DER);
+        using (expected.PushSequence())
+        {
+            expected.WriteEncodedValue(digestAlgorithm);
+            using (expected.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 1, isConstructed: true)))
+            {
+                while (signatureAlgorithm.HasData)
+                    expected.WriteEncodedValue(signatureAlgorithm.ReadEncodedValue().Span);
+            }
+        }
+        var attribute = Assert.Single(cms.SignerInfos[0].SignedAttributes.Cast<CryptographicAttributeObject>(), a => a.Oid.Value == AlgorithmProtectionOid);
+        Assert.Equal(expected.Encode(), Assert.Single(attribute.Values.Cast<AsnEncodedData>()).RawData);
     }
 
     // A PAdES B-B signature by a self-signed certificate for the request's key, checked with that certificate as the
-    // trusted root.
-    static async Task SignedAndValid(CertificateRequest request, PdfMessageDigestType digest)
+    // trusted root. Returns the signature's CMS.
+    static async Task<SignedCms> SignedAndValid(CertificateRequest request, PdfMessageDigestType digest)
     {
         using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
         var signer = new PdfSharpDefaultSigner(certificate, digest) { Format = PdfSignatureFormat.Pades };
@@ -96,6 +147,7 @@ public class PostQuantumSignerTests
 
         Assert.True(result.Status == PdfSignatureStatus.Valid, $"{request.SubjectName.Name}: {string.Join(" | ", result.Reasons)}");
         Assert.Equal(PdfPadesLevel.BaselineB, result.PadesLevel);
+        return PadesSigningTests.ReadSignature(output.ToArray()).Cms;
     }
 #endif
 

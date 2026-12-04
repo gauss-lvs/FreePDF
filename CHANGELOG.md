@@ -19,6 +19,9 @@
   the 128-bit SLH-DSA sets, SHA-384 for ML-DSA-65 and the 192-bit sets, SHA-512 for ML-DSA-87 and the 256-bit
   sets. It signed with any digest, SHA-1 included, because .NET does not check this. SHA-512 suits every such
   key. Signing with these keys is tested on .NET 10; OpenSSL 3.5 verifies the ML-DSA signatures.
+- A signature with an ML-DSA or SLH-DSA key carries the CMSAlgorithmProtection attribute (RFC 6211), which
+  RFC 9882 recommends: it signs the digest and signature algorithms, so a validator that checks it notices when
+  either is swapped. Signatures with other keys are unchanged.
 
 ## 7.19.1
 

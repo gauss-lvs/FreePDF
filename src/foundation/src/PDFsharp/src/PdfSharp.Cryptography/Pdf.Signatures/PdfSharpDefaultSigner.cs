@@ -19,6 +19,8 @@ namespace PdfSharp.Pdf.Signatures
         static readonly Oid SignatureTimeStampOid = new("1.2.840.113549.1.9.16.2.14");
         // id-aa-signingCertificateV2 (RFC 5035).
         static readonly Oid SigningCertificateV2Oid = new("1.2.840.113549.1.9.16.2.47");
+        // id-aa-CMSAlgorithmProtection (RFC 6211).
+        static readonly Oid AlgorithmProtectionOid = new("1.2.840.113549.1.9.52");
 
         /// <summary>
         /// Creates a new instance of the PdfSharpDefaultSigner class.
@@ -36,6 +38,7 @@ namespace PdfSharp.Pdf.Signatures
                 throw new ArgumentException($"A digest for an {keyName} key needs at least {2 * level} bits (RFC 9882, RFC 9814). " +
                     "Use SHA-512, which suits every ML-DSA and SLH-DSA key.", nameof(digestType));
             }
+            _postQuantumKey = keyName != null;
             DigestType = digestType;
 #if !NET8_0_OR_GREATER
             // The RFC 3161 types of System.Security.Cryptography.Pkcs exist only for .NET 8 and later here.
@@ -158,6 +161,8 @@ namespace PdfSharp.Pdf.Signatures
             var contentInfo = new ContentInfo(content);
             var signedCms = new SignedCms(contentInfo, true);
             var signer = new CmsSigner(Certificate) { DigestAlgorithm = DigestOid() };
+            if (_postQuantumKey)
+                signer.SignedAttributes.Add(AlgorithmProtection(DigestOid(), Certificate.PublicKey.Oid.Value!));
             if (Format == PdfSignatureFormat.Pades)
             {
                 // PAdES baseline (ETSI EN 319 142-1 5.2): signing-certificate-v2 binds the signer's certificate; there is
@@ -180,6 +185,8 @@ namespace PdfSharp.Pdf.Signatures
         X509Certificate2 Certificate { get; }
 
         PdfMessageDigestType DigestType { get; }
+
+        readonly bool _postQuantumKey;
 
         Uri? TimeStampAuthorityUri { get; }
 
@@ -275,6 +282,25 @@ namespace PdfSharp.Pdf.Signatures
                 }
             }
             return new AsnEncodedData(SigningCertificateV2Oid, writer.Encode());
+        }
+
+        /// <summary>
+        /// The CMSAlgorithmProtection attribute (RFC 6211), which RFC 9882 says should be signed with ML-DSA: a copy of
+        /// the SignerInfo's digestAlgorithm and, tagged [1] IMPLICIT, of its signatureAlgorithm. For ML-DSA and SLH-DSA
+        /// keys, .NET writes the key's own OID as the signature algorithm, and neither identifier has parameters
+        /// (RFC 9882, RFC 9814). It is signed for these keys only, so other signatures stay as they were.
+        /// </summary>
+        static AsnEncodedData AlgorithmProtection(Oid digestAlgorithm, string signatureAlgorithm)
+        {
+            var writer = new AsnWriter(AsnEncodingRules.DER);
+            using (writer.PushSequence())
+            {
+                using (writer.PushSequence())
+                    writer.WriteObjectIdentifier(digestAlgorithm.Value!);
+                using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 1, isConstructed: true)))
+                    writer.WriteObjectIdentifier(signatureAlgorithm);
+            }
+            return new AsnEncodedData(AlgorithmProtectionOid, writer.Encode());
         }
 
         /// <summary>
