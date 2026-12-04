@@ -14,6 +14,11 @@
   Indeterminate, and its reason names the algorithm. On .NET Framework a genuine SLH-DSA signature was Invalid.
 - On .NET Framework (the netstandard2.0 build), a document time-stamp is Indeterminate: that build does not check
   document time-stamps. It was Invalid, whatever its algorithm.
+- `PdfSharpDefaultSigner` refuses a digest too weak for an ML-DSA or SLH-DSA key with an `ArgumentException`.
+  RFC 9882 and RFC 9814 need at least twice as many bits as the key's security level: SHA-256 for ML-DSA-44 and
+  the 128-bit SLH-DSA sets, SHA-384 for ML-DSA-65 and the 192-bit sets, SHA-512 for ML-DSA-87 and the 256-bit
+  sets. It signed with any digest, SHA-1 included, because .NET does not check this. SHA-512 suits every such
+  key. Signing with these keys is tested on .NET 10; OpenSSL 3.5 verifies the ML-DSA signatures.
 
 ## 7.19.1
 

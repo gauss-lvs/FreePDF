@@ -223,6 +223,18 @@ for the authority's token. Time-stamps need .NET 8 or later. PAdES needs
 SHA-256 or stronger. Below PDF 2.0 the catalog declares the ESIC extension.
 The default format is still adbe.pkcs7.detached.
 
+A certificate with an ML-DSA (FIPS 204) or SLH-DSA (FIPS 205) key signs where
+.NET has the algorithm (see [Checking signatures](#checking-signatures)); this
+is tested on .NET 10. Use `PdfMessageDigestType.SHA512`. RFC 9882 and RFC 9814
+need a digest with at least twice as many bits as the key's security level, so
+the signer refuses SHA-1 for every such key, SHA-256 for ML-DSA-65, ML-DSA-87
+and the 192 and 256-bit SLH-DSA sets, and SHA-384 for ML-DSA-87 and the 256-bit
+SLH-DSA sets. The signer makes room for the larger signatures itself (an
+ML-DSA-65 signature with its certificate takes about 9 KB). A time-stamp
+authority with an SLH-DSA key sends a token of about 17 KB or more, so raise
+`TimeStampReserve` for one. A PDF viewer that does not know these algorithms
+cannot check the signature; `PdfSignatureVerifier` can.
+
 The signer calls the authority while the document is saved, so prefer
 `await document.SaveAsync(...)` in UI and ASP.NET code; `Save` blocks until
 the authority answers (at most 30 seconds over HTTP). A signed document saved

@@ -300,7 +300,10 @@ and CRLs are verified when their parameters are the ones .NET checks (MGF1 with
 the signature's hash and a salt as long as the hash); with other parameters
 they count as data FreePDF cannot verify. ML-DSA and SLH-DSA signatures are
 checked where .NET has the algorithm (see the README); elsewhere a signature or
-time-stamp made with them is Indeterminate. Since 7.10.1 an OCSP response or CRL that FreePDF cannot read,
+time-stamp made with them is Indeterminate. `PdfSharpDefaultSigner` signs with
+ML-DSA and SLH-DSA keys where .NET has the algorithm (tested on .NET 10) and
+refuses a digest with fewer than twice as many bits as the key's security level
+(RFC 9882, RFC 9814). Since 7.10.1 an OCSP response or CRL that FreePDF cannot read,
 parse or verify, and that could revoke a certificate, keeps that certificate
 from being shown as not revoked, so the signature is at best Indeterminate.
 With `PdfRevocationCheck.Online`, a current answer fetched from the issuer's

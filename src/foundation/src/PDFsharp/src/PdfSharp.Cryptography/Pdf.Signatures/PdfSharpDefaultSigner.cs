@@ -2,6 +2,7 @@
 // See the LICENSE file in the solution root for more information.
 
 using System.Formats.Asn1;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
@@ -23,11 +24,18 @@ namespace PdfSharp.Pdf.Signatures
         /// Creates a new instance of the PdfSharpDefaultSigner class.
         /// </summary>
         /// <param name="certificate">The signer's certificate, with its private key.</param>
-        /// <param name="digestType">The message digest algorithm.</param>
+        /// <param name="digestType">The message digest algorithm. An ML-DSA or SLH-DSA key needs one with at least twice
+        /// as many bits as its security level (RFC 9882, RFC 9814): SHA-512 suits all of them.</param>
         /// <param name="timeStampAuthorityUri">The RFC 3161 time-stamp authority to post requests to, or null.</param>
         public PdfSharpDefaultSigner(X509Certificate2 certificate, PdfMessageDigestType digestType, Uri? timeStampAuthorityUri = null)
         {
             Certificate = certificate ?? throw new ArgumentNullException(nameof(certificate));
+            var (keyName, level) = PostQuantumKey(certificate.PublicKey.Oid.Value);
+            if (keyName != null && DigestBits(digestType) < 2 * level)
+            {
+                throw new ArgumentException($"A digest for an {keyName} key needs at least {2 * level} bits (RFC 9882, RFC 9814). " +
+                    "Use SHA-512, which suits every ML-DSA and SLH-DSA key.", nameof(digestType));
+            }
             DigestType = digestType;
 #if !NET8_0_OR_GREATER
             // The RFC 3161 types of System.Security.Cryptography.Pkcs exist only for .NET 8 and later here.
@@ -86,7 +94,8 @@ namespace PdfSharp.Pdf.Signatures
 
         /// <summary>
         /// Gets the number of bytes reserved for the signature time-stamp token; set it when creating the signer. The
-        /// default, 16384, holds a token with its authority's certificate chain. Saving fails if a token is larger.
+        /// default, 16384, holds a token with its authority's certificate chain. Saving fails if a token is larger. An
+        /// authority with an SLH-DSA key sends a token of about 17 KB or more.
         /// </summary>
         public int TimeStampReserve
         {
@@ -184,6 +193,47 @@ namespace PdfSharp.Pdf.Signatures
             PdfMessageDigestType.SHA512 => Oid.FromFriendlyName("sha512", OidGroup.HashAlgorithm),
             _ => throw new NotSupportedException($"Digest type {DigestType} not supported by this signer.")
         };
+
+        static int DigestBits(PdfMessageDigestType digestType) => digestType switch
+        {
+            PdfMessageDigestType.SHA1 => 160,
+            PdfMessageDigestType.SHA256 => 256,
+            PdfMessageDigestType.SHA384 => 384,
+            PdfMessageDigestType.SHA512 => 512,
+            _ => 0
+        };
+
+        /// <summary>
+        /// The parameter set and the security level in bits of an ML-DSA or SLH-DSA key; no name for any other key. The
+        /// OIDs are 2.16.840.1.101.3.4.3.17 to .19 for ML-DSA-44, -65 and -87 (RFC 9882), and .20 to .31 for SLH-DSA:
+        /// SHA2, then SHAKE, each with 128s, 128f, 192s, 192f, 256s and 256f (RFC 9814).
+        /// </summary>
+        static (string? Name, int Level) PostQuantumKey(string? oid)
+        {
+            const string prefix = "2.16.840.1.101.3.4.3.";
+            if (oid == null || !oid.StartsWith(prefix, StringComparison.Ordinal)
+                || !int.TryParse(oid.Substring(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out int arc))
+            {
+                return (null, 0);
+            }
+            switch (arc)
+            {
+                case 17:
+                    return ("ML-DSA-44", 128);
+                case 18:
+                    return ("ML-DSA-65", 192);
+                case 19:
+                    return ("ML-DSA-87", 256);
+                case >= 20 and <= 31:
+                    int index = arc - 20;
+                    int level = 128 + 64 * (index % 6 / 2);
+                    string family = index < 6 ? "SHA2" : "SHAKE";
+                    char variant = index % 2 == 0 ? 's' : 'f';
+                    return ($"SLH-DSA-{family}-{level}{variant}", level);
+                default:
+                    return (null, 0);
+            }
+        }
 
         HashAlgorithmName HashAlgorithm() => DigestType switch
         {
