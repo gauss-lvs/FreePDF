@@ -1,7 +1,8 @@
 // A small test PKI for revocation data: a root CA, an intermediate CA, a signer and a time-stamp authority, with an
 // OCSP responder (RFC 6960) and CRLs (RFC 5280) answered in-process by an HttpMessageHandler, so nothing reaches the
 // network. The signer and the TSA name the OCSP responder (AIA) and the intermediate's CRL; the intermediate names
-// only the root's CRL. Built from RFC 5280 and RFC 6960 with .NET's own types. Original test code; MIT, see LICENSE.
+// only the root's CRL. Every key, and so every certificate, CRL and OCSP response, uses one algorithm (TestKey). Built
+// from RFC 5280 and RFC 6960 with .NET's own types. Original test code; MIT, see LICENSE.
 #if NET8_0_OR_GREATER
 using System.Formats.Asn1;
 using System.Net;
@@ -19,9 +20,13 @@ public sealed class TestPki : IDisposable
     static readonly DateTimeOffset CaFrom = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
     static readonly DateTimeOffset CaUntil = new(2036, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
+    readonly Dictionary<string, TestKey> _keys = new();
+
     /// <param name="signerValidity">How long the signer's certificate is valid from now.</param>
-    public TestPki(TimeSpan? signerValidity = null)
+    /// <param name="algorithm">The algorithm of every key in the PKI.</param>
+    public TestPki(TimeSpan? signerValidity = null, TestKeyAlgorithm algorithm = TestKeyAlgorithm.Rsa)
     {
+        Algorithm = algorithm;
         Root = CreateCa("CN=FreePDF test root CA", null, null);
         Intermediate = CreateCa("CN=FreePDF test intermediate CA", Root, RootCrlUrl);
         var now = DateTimeOffset.UtcNow;
@@ -31,6 +36,7 @@ public sealed class TestPki : IDisposable
             new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.8") }, true));
     }
 
+    public TestKeyAlgorithm Algorithm { get; }
     public X509Certificate2 Root { get; }
     public X509Certificate2 Intermediate { get; }
     public X509Certificate2 Signer { get; }
@@ -63,8 +69,11 @@ public sealed class TestPki : IDisposable
     /// <summary>Until when the CRLs are valid (nextUpdate); seven days from now when null.</summary>
     public DateTimeOffset? CrlValidUntil { get; set; }
 
-    /// <summary>Signs CRLs and OCSP responses with RSASSA-PSS (SHA-256), which FreePDF does not verify.</summary>
-    public bool Pss { get; set; }
+    /// <summary>
+    /// Signs CRLs and OCSP responses with RSASSA-PSS whose AlgorithmIdentifier gives a 64-byte salt with SHA-256, which
+    /// FreePDF does not verify (.NET checks a salt as long as the hash only). RSA PKIs only.
+    /// </summary>
+    public bool UnverifiablePss { get; set; }
 
     /// <summary>
     /// Another responder certificate listed before the one that signs, as after a key rollover: the same name and
@@ -81,13 +90,36 @@ public sealed class TestPki : IDisposable
     /// <summary>A new delegated responder certificate for the issuer, with the usual name and a new key.</summary>
     public X509Certificate2 CreateDelegatedResponder(X509Certificate2 issuer)
     {
-        using var key = RSA.Create(2048);
-        var request = new CertificateRequest("CN=FreePDF test OCSP responder", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var key = NewKey();
+        var request = Request("CN=FreePDF test OCSP responder", key);
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.9") }, true));
         request.CertificateExtensions.Add(new X509Extension("1.3.6.1.5.5.7.48.1.5", [0x05, 0x00], false));
-        using var issued = request.Create(issuer, CaFrom, CaUntil, Serial());
-        return issued.CopyWithPrivateKey(key);
+        return Issue(request, key, issuer.SubjectName, KeyOf(issuer).Generator, CaFrom, CaUntil);
+    }
+
+    TestKey NewKey() => TestKey.Create(Algorithm);
+
+    static CertificateRequest Request(string name, TestKey key) => new(new X500DistinguishedName(name), key.PublicKey, HashAlgorithmName.SHA256);
+
+    /// <summary>The key of a certificate this PKI made.</summary>
+    public TestKey KeyOf(X509Certificate2 certificate) => _keys[certificate.Thumbprint];
+
+    // The certificate the generator signs for the request, with the key attached; the PKI keeps the key. attach: false
+    // for a key .NET does not import (the PKI signs with the kept key only).
+    X509Certificate2 Issue(CertificateRequest request, TestKey key, X500DistinguishedName issuerName, X509SignatureGenerator generator,
+        DateTimeOffset from, DateTimeOffset until, bool attach = true)
+    {
+        var issued = request.Create(issuerName, generator, from, until, Serial());
+        if (!attach)
+        {
+            _keys[issued.Thumbprint] = key;
+            return issued;
+        }
+        using var withoutKey = issued;
+        var withKey = key.Attach(issued);
+        _keys[withKey.Thumbprint] = key;
+        return withKey;
     }
 
     public enum OcspAnswer
@@ -109,18 +141,17 @@ public sealed class TestPki : IDisposable
 
     X509Certificate2 CreateCa(string name, X509Certificate2? issuer, string? crlUrl)
     {
-        using var key = RSA.Create(2048);
-        var request = new CertificateRequest(name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var key = NewKey();
+        var request = Request(name, key);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(
             X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign | X509KeyUsageFlags.DigitalSignature, true));
         request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
         if (issuer == null)
-            return request.CreateSelfSigned(CaFrom, CaUntil);
+            return Issue(request, key, request.SubjectName, key.Generator, CaFrom, CaUntil);
         request.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(issuer, true, false));
         request.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([crlUrl!]));
-        using var issued = request.Create(issuer, CaFrom, CaUntil, Serial());
-        return issued.CopyWithPrivateKey(key);
+        return Issue(request, key, issuer.SubjectName, KeyOf(issuer).Generator, CaFrom, CaUntil);
     }
 
     /// <summary>
@@ -137,8 +168,8 @@ public sealed class TestPki : IDisposable
     X509Certificate2 CreateEndEntity(string name, DateTimeOffset from, DateTimeOffset until, X509KeyUsageFlags usage, X509Extension? extra,
         bool usualDistributionPoint = true)
     {
-        using var key = RSA.Create(2048);
-        var request = new CertificateRequest(name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var key = NewKey();
+        var request = Request(name, key);
         request.CertificateExtensions.Add(new X509KeyUsageExtension(usage, true));
         request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
         request.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(Intermediate, true, false));
@@ -147,8 +178,7 @@ public sealed class TestPki : IDisposable
             request.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([IntermediateCrlUrl]));
         if (extra != null)
             request.CertificateExtensions.Add(extra);
-        using var issued = request.Create(Intermediate, from, until, Serial());
-        return issued.CopyWithPrivateKey(key);
+        return Issue(request, key, Intermediate.SubjectName, KeyOf(Intermediate).Generator, from, until);
     }
 
     // A positive 8-byte serial number.
@@ -159,32 +189,10 @@ public sealed class TestPki : IDisposable
         return serial;
     }
 
-    // id-RSASSA-PSS with SHA-256, MGF1 with SHA-256 and a 32-byte salt (RFC 4055 3.1), inside an AlgorithmIdentifier.
-    static void WritePssParameters(AsnWriter writer)
-    {
-        writer.WriteObjectIdentifier("1.2.840.113549.1.1.10");
-        using (writer.PushSequence())
-        {
-            using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true)))
-            using (writer.PushSequence())
-            {
-                writer.WriteObjectIdentifier("2.16.840.1.101.3.4.2.1");
-                writer.WriteNull();
-            }
-            using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 1, true)))
-            using (writer.PushSequence())
-            {
-                writer.WriteObjectIdentifier("1.2.840.113549.1.1.8");
-                using (writer.PushSequence())
-                {
-                    writer.WriteObjectIdentifier("2.16.840.1.101.3.4.2.1");
-                    writer.WriteNull();
-                }
-            }
-            using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 2, true)))
-                writer.WriteInteger(32);
-        }
-    }
+    // The signature of a CRL or an OCSP response by the key, and its AlgorithmIdentifier; see UnverifiablePss.
+    (byte[] Signature, byte[] Algorithm) SignWith(TestKey key, byte[] tbs) => UnverifiablePss
+        ? (key.SignPss(tbs), TestKey.UnverifiablePssAlgorithm)
+        : (key.Sign(tbs), key.SignatureAlgorithm);
 
     /// <summary>
     /// A CRL of the issuer for one partition: its issuing distribution point extension (RFC 5280 5.2.5, critical) names
@@ -235,15 +243,13 @@ public sealed class TestPki : IDisposable
     byte[] HandBuiltCrl(X509Certificate2 issuer, string? uri, bool reencodeIssuerName, byte[]? issuerName = null)
     {
         var now = DateTimeOffset.UtcNow;
+        var key = KeyOf(issuer);
+        var algorithm = UnverifiablePss ? TestKey.UnverifiablePssAlgorithm : key.SignatureAlgorithm;
         var tbs = new AsnWriter(AsnEncodingRules.DER);
         using (tbs.PushSequence())
         {
             tbs.WriteInteger(1);                                                              // v2
-            using (tbs.PushSequence())
-            {
-                tbs.WriteObjectIdentifier("1.2.840.113549.1.1.11");
-                tbs.WriteNull();
-            }
+            tbs.WriteEncodedValue(algorithm);
             tbs.WriteEncodedValue(issuerName ?? (reencodeIssuerName ? Reencoded(issuer.SubjectName.RawData) : issuer.SubjectName.RawData));
             tbs.WriteUtcTime(now.AddMinutes(-1));
             tbs.WriteUtcTime(now.AddDays(7));
@@ -277,16 +283,12 @@ public sealed class TestPki : IDisposable
             }
         }
         var tbsDer = tbs.Encode();
-        var signature = issuer.GetRSAPrivateKey()!.SignData(tbsDer, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var (signature, _) = SignWith(key, tbsDer);
         var crl = new AsnWriter(AsnEncodingRules.DER);
         using (crl.PushSequence())
         {
             crl.WriteEncodedValue(tbsDer);
-            using (crl.PushSequence())
-            {
-                crl.WriteObjectIdentifier("1.2.840.113549.1.1.11");
-                crl.WriteNull();
-            }
+            crl.WriteEncodedValue(algorithm);
             crl.WriteBitString(signature);
         }
         return crl.Encode();
@@ -297,8 +299,10 @@ public sealed class TestPki : IDisposable
         var builder = new CertificateRevocationListBuilder();
         foreach (var serial in Revoked)
             builder.AddEntry(serial, RevocationTime ?? DateTimeOffset.UtcNow.AddMinutes(-10), RevocationReason ?? X509RevocationReason.KeyCompromise);
-        return builder.Build(issuer, BigInteger.One, CrlValidUntil ?? DateTimeOffset.UtcNow.AddDays(7), HashAlgorithmName.SHA256,
-            Pss ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1, CrlIssued);
+        var key = KeyOf(issuer);
+        return builder.Build(issuer.SubjectName, UnverifiablePss ? key.UnverifiablePssGenerator : key.Generator, BigInteger.One,
+            CrlValidUntil ?? DateTimeOffset.UtcNow.AddDays(7), HashAlgorithmName.SHA256,
+            X509AuthorityKeyIdentifierExtension.CreateFromCertificate(issuer, true, false), CrlIssued);
     }
 
     /// <summary>The responder's answer about the certificate, without HTTP: an OCSPRequest with one SHA-1 CertID.</summary>
@@ -358,8 +362,8 @@ public sealed class TestPki : IDisposable
         // only carries the CA's name.
         var responder = Responder == OcspResponder.Issuer
             ? issuer
-            : ResponderFor(issuer, Responder == OcspResponder.ForgedDelegated, Responder == OcspResponder.DelegatedPss,
-                noCheck: Responder != OcspResponder.DelegatedWithoutNoCheck);
+            : ResponderFor(issuer, Responder == OcspResponder.ForgedDelegated, Responder == OcspResponder.DelegatedUnverifiablePss,
+                noCheck: Responder != OcspResponder.DelegatedWithoutNoCheck, keyParameters: Responder == OcspResponder.DelegatedWithKeyParameters);
 
         var data = new AsnWriter(AsnEncodingRules.DER);
         using (data.PushSequence())                                                          // ResponseData
@@ -397,22 +401,13 @@ public sealed class TestPki : IDisposable
             }
         }
         var tbs = data.Encode();
-        var signature = responder.GetRSAPrivateKey()!.SignData(tbs, HashAlgorithmName.SHA256, Pss ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1);
+        var (signature, algorithm) = SignWith(KeyOf(responder), tbs);
 
         var basic = new AsnWriter(AsnEncodingRules.DER);
         using (basic.PushSequence())
         {
             basic.WriteEncodedValue(tbs);
-            using (basic.PushSequence())
-            {
-                if (Pss)
-                    WritePssParameters(basic);
-                else
-                {
-                    basic.WriteObjectIdentifier("1.2.840.113549.1.1.11");                     // sha256WithRSAEncryption
-                    basic.WriteNull();
-                }
-            }
+            basic.WriteEncodedValue(algorithm);
             basic.WriteBitString(signature);
             if (!ReferenceEquals(responder, issuer) && !OmitResponderCertificate)
             {
@@ -444,31 +439,31 @@ public sealed class TestPki : IDisposable
 
     readonly Dictionary<(string, bool), X509Certificate2> _responders = new();
 
-    // A responder certificate with id-kp-OCSPSigning and id-pkix-ocsp-nocheck. The forgery is signed by a key of its
-    // own under a CA certificate that only copies the real CA's name.
-    X509Certificate2 ResponderFor(X509Certificate2 issuer, bool forged, bool pss = false, bool noCheck = true)
+    // A responder certificate with id-kp-OCSPSigning and id-pkix-ocsp-nocheck. The forgery names the real CA as its
+    // issuer but is signed by another key. unverifiablePss: the CA signs the responder's certificate as UnverifiablePss
+    // does.
+    X509Certificate2 ResponderFor(X509Certificate2 issuer, bool forged, bool unverifiablePss = false, bool noCheck = true,
+        bool keyParameters = false)
     {
-        var cacheKey = issuer.Thumbprint + (pss ? "/pss" : "") + (noCheck ? "" : "/check");
+        var cacheKey = issuer.Thumbprint + (unverifiablePss ? "/pss" : "") + (noCheck ? "" : "/check") + (keyParameters ? "/parameters" : "");
         if (_responders.TryGetValue((cacheKey, forged), out var cached))
             return cached;
-        var signingCa = issuer;
+        var signingKey = KeyOf(issuer);
         if (forged)
         {
-            using var fakeKey = RSA.Create(2048);
-            var fakeRequest = new CertificateRequest(issuer.SubjectName, fakeKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            fakeRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-            signingCa = fakeRequest.CreateSelfSigned(CaFrom, CaUntil);
+            signingKey = NewKey();
+            _keys["forged " + cacheKey] = signingKey;
         }
-        using var key = RSA.Create(2048);
-        var request = new CertificateRequest("CN=FreePDF test OCSP responder", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var key = NewKey();
+        var request = keyParameters
+            ? new CertificateRequest(new X500DistinguishedName("CN=FreePDF test OCSP responder"), key.PublicKeyWithNullParameters, HashAlgorithmName.SHA256)
+            : Request("CN=FreePDF test OCSP responder", key);
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.9") }, true));
         if (noCheck)
             request.CertificateExtensions.Add(new X509Extension("1.3.6.1.5.5.7.48.1.5", [0x05, 0x00], false));   // id-pkix-ocsp-nocheck
-        using var issued = request.Create(signingCa.SubjectName,
-            X509SignatureGenerator.CreateForRSA(signingCa.GetRSAPrivateKey()!, pss ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1),
-            CaFrom, CaUntil, Serial());
-        var responder = issued.CopyWithPrivateKey(key);
+        var responder = Issue(request, key, issuer.SubjectName, unverifiablePss ? signingKey.UnverifiablePssGenerator : signingKey.Generator,
+            CaFrom, CaUntil, attach: !keyParameters);
         _responders[(cacheKey, forged)] = responder;
         return responder;
     }
@@ -482,10 +477,13 @@ public sealed class TestPki : IDisposable
         Issuer,
         /// <summary>A responder certificate that the CA issued.</summary>
         Delegated,
-        /// <summary>A responder certificate that the CA issued, signed with RSASSA-PSS.</summary>
-        DelegatedPss,
+        /// <summary>A responder certificate that the CA issued, signed with RSASSA-PSS parameters FreePDF does not verify.</summary>
+        DelegatedUnverifiablePss,
         /// <summary>A responder certificate that the CA issued, without id-pkix-ocsp-nocheck.</summary>
         DelegatedWithoutNoCheck,
+        /// <summary>A responder certificate that the CA issued whose ML-DSA public key has NULL parameters (RFC 9881
+        /// forbids parameters). ML-DSA PKIs only.</summary>
+        DelegatedWithKeyParameters,
         /// <summary>A responder certificate with the CA's name as issuer, signed by another key.</summary>
         ForgedDelegated,
     }
@@ -525,6 +523,8 @@ public sealed class TestPki : IDisposable
         Intermediate.Dispose();
         Signer.Dispose();
         TimeStampAuthority.Dispose();
+        foreach (var key in _keys.Values.Distinct())
+            key.Dispose();
     }
 }
 #endif

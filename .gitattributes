@@ -69,3 +69,6 @@ LICENSE text=auto
 *.yml text=auto
 
 *.sh eol=lf
+
+# Signed test files: their exact bytes are signed, so git must never change their line endings.
+src/tests/FreePDF.RegressionTests/Assets/PostQuantum/* binary

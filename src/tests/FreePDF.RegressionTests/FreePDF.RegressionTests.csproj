@@ -5,6 +5,8 @@
     <IsPackable>false</IsPackable>
     <OutputType>Exe</OutputType>
     <StartupObject>FreePDF.RegressionTests.ReaderProbe</StartupObject>
+    <!-- The test PKI makes ML-DSA and SLH-DSA keys and certificates with APIs .NET marks experimental (TestKey.cs). -->
+    <NoWarn>$(NoWarn);SYSLIB5006</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" PrivateAssets="all" />
@@ -17,6 +19,7 @@
     <EmbeddedResource Include="Assets/composite.ttf" />
     <EmbeddedResource Include="Assets/supplementary.ttf" />
     <None Update="Assets/SystemFonts/**/*.ttf;Assets/SystemFonts/**/*.otf" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Assets/PostQuantum/*" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../../lab/Shared/PdfFixtureData.cs" Link="Fixtures/PdfFixtureData.cs" />
     <Compile Include="../../../lab/Shared/AccessibilityFormFixture.cs" Link="Fixtures/AccessibilityFormFixture.cs" />
     <Compile Include="../../../lab/Shared/PalettePng.cs" Link="Fixtures/PalettePng.cs" />

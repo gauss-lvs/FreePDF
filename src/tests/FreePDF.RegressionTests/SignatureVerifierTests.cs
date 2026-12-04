@@ -1136,10 +1136,10 @@ public class SignatureVerifierTests
 
     public enum Unverifiable { PssCrl, PssOcsp, PssResponderCertificate, ResponderWithoutNoCheck }
 
-    // A CRL or an OCSP response that revokes the signer but that FreePDF cannot verify (signed with RSASSA-PSS, or by a
-    // delegated responder whose certificate is, or that lacks id-pkix-ocsp-nocheck so that its own revocation would need
-    // checking), next to a good answer of the other kind: it was dropped as if it said nothing, and the good answer made
-    // the signature Valid.
+    // A CRL or an OCSP response that revokes the signer but that FreePDF cannot verify (signed with RSASSA-PSS and a
+    // 64-byte salt, which .NET does not check, or by a delegated responder whose certificate is, or that lacks
+    // id-pkix-ocsp-nocheck so that its own revocation would need checking), next to a good answer of the other kind: it
+    // was dropped as if it said nothing, and the good answer made the signature Valid.
     [Theory]
     [InlineData(Unverifiable.PssCrl)]
     [InlineData(Unverifiable.PssOcsp)]
@@ -1155,11 +1155,11 @@ public class SignatureVerifierTests
         var good = crl ? pki.OcspResponseFor(pki.Signer, pki.Intermediate) : pki.Crl(pki.Intermediate);
         pki.Revoked.Add(pki.Signer.SerialNumberBytes.ToArray());
         if (kind == Unverifiable.PssResponderCertificate)
-            pki.Responder = TestPki.OcspResponder.DelegatedPss;
+            pki.Responder = TestPki.OcspResponder.DelegatedUnverifiablePss;
         else if (kind == Unverifiable.ResponderWithoutNoCheck)
             pki.Responder = TestPki.OcspResponder.DelegatedWithoutNoCheck;
         else
-            pki.Pss = true;
+            pki.UnverifiablePss = true;
         var revoking = crl ? pki.Crl(pki.Intermediate) : pki.OcspResponseFor(pki.Signer, pki.Intermediate);
         var options = new PdfSignatureVerificationOptions { TrustedRoots = [pki.Root], Revocation = PdfRevocationCheck.Document };
         var withGood = WithDss(pki, signed, crl ? [authority, good] : [authority], crl ? [rootCrl] : [rootCrl, good]);
@@ -1299,9 +1299,9 @@ public class SignatureVerifierTests
         Assert.NotEqual(PdfSignatureStatus.Valid, result.Status);
     }
 
-    // The same CRL, signed with RSASSA-PSS, but revoking the signer an hour after the signature's time-stamp: a revocation
-    // after the signature does not count when it can be checked, so it must not make the signature Indeterminate when it
-    // cannot.
+    // The same CRL, signed in a way FreePDF cannot verify (RSASSA-PSS with a 64-byte salt), but revoking the signer an
+    // hour after the signature's time-stamp: a revocation after the signature does not count when it can be checked, so
+    // it must not make the signature Indeterminate when it cannot.
     [Fact]
     public async Task An_unverifiable_revocation_after_the_signature_leaves_it_valid()
     {
@@ -1312,7 +1312,7 @@ public class SignatureVerifierTests
         var good = pki.OcspResponseFor(pki.Signer, pki.Intermediate);
         pki.Revoked.Add(pki.Signer.SerialNumberBytes.ToArray());
         pki.RevocationTime = DateTimeOffset.UtcNow.AddHours(1);
-        pki.Pss = true;
+        pki.UnverifiablePss = true;
         var later = pki.Crl(pki.Intermediate);
 
         var result = Assert.Single(await PdfSignatureVerifier.VerifyAsync(WithDss(pki, signed, [authority, good], [rootCrl, later]),
@@ -1347,9 +1347,9 @@ public class SignatureVerifierTests
         Assert.NotEqual(PdfSignatureStatus.Valid, result.Status);
     }
 
-    // A CRL signed with RSASSA-PSS that revokes the signer, and a DSS entry FreePDF does not read, which makes the DSS
-    // incomplete: the online check then left out everything the DSS held, and a good answer fetched online made the
-    // signature Valid although the revocation was still in the DSS.
+    // A CRL FreePDF cannot verify (RSASSA-PSS with a 64-byte salt) that revokes the signer, and a DSS entry FreePDF does
+    // not read, which makes the DSS incomplete: the online check then left out everything the DSS held, and a good answer
+    // fetched online made the signature Valid although the revocation was still in the DSS.
     [Fact]
     public async Task An_online_answer_does_not_lift_a_revocation_FreePDF_cannot_verify()
     {
@@ -1358,10 +1358,10 @@ public class SignatureVerifierTests
         var rootCrl = pki.Crl(pki.Root);
         var authority = pki.OcspResponseFor(pki.TimeStampAuthority, pki.Intermediate);
         pki.Revoked.Add(pki.Signer.SerialNumberBytes.ToArray());
-        pki.Pss = true;
+        pki.UnverifiablePss = true;
         var revoking = pki.Crl(pki.Intermediate);
         pki.Revoked.Clear();   // online, the responder answers good
-        pki.Pss = false;
+        pki.UnverifiablePss = false;
         using var fetcher = pki.CreateClient();
         var options = new PdfSignatureVerificationOptions
         {
@@ -2404,13 +2404,13 @@ public class SignatureVerifierTests
         Assert.Equal(PdfSignatureStatus.Indeterminate, signature.Status);
     }
 
-    // An OCSP answer that FreePDF cannot check says nothing (here its responder's certificate is signed with RSASSA-PSS,
-    // or lacks id-pkix-ocsp-nocheck). The CRL was asked only when the responder gave no answer at all, so such a
-    // certificate stayed Unknown although its CRL was there to read.
+    // An OCSP answer that FreePDF cannot check says nothing (here its responder's certificate is signed with RSASSA-PSS
+    // and a 64-byte salt, or lacks id-pkix-ocsp-nocheck). The CRL was asked only when the responder gave no answer at
+    // all, so such a certificate stayed Unknown although its CRL was there to read.
     [Theory]
-    [InlineData(TestPki.OcspResponder.DelegatedPss, false)]
+    [InlineData(TestPki.OcspResponder.DelegatedUnverifiablePss, false)]
     [InlineData(TestPki.OcspResponder.DelegatedWithoutNoCheck, false)]
-    [InlineData(TestPki.OcspResponder.DelegatedPss, true)]
+    [InlineData(TestPki.OcspResponder.DelegatedUnverifiablePss, true)]
     public async Task The_crl_is_asked_when_the_ocsp_answer_cannot_be_checked(TestPki.OcspResponder responder, bool revoked)
     {
         using var pki = new TestPki { Responder = responder };
@@ -2472,7 +2472,7 @@ public class SignatureVerifierTests
         using var pki = new TestPki();
         var lt = await SignLt(pki);
         using var client = pki.CreateClient();
-        pki.Responder = TestPki.OcspResponder.DelegatedPss;
+        pki.Responder = TestPki.OcspResponder.DelegatedUnverifiablePss;
         pki.Answer = TestPki.OcspAnswer.Good;
         pki.Revoked.Add(pki.TimeStampAuthority.SerialNumberBytes.ToArray());
 
