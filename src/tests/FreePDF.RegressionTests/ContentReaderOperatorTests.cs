@@ -3,6 +3,7 @@
 // with a stray number. An operator is every regular character up to white-space or a delimiter (7.2.2); one this
 // library does not know is kept with its operands and written back unchanged. Found on 7.20.0.
 // Original fixtures; MIT, see LICENSE.
+using PdfSharp.Pdf;
 using PdfSharp.Pdf.Content;
 using PdfSharp.Pdf.Content.Objects;
 using Xunit;
@@ -41,6 +42,36 @@ public class ContentReaderOperatorTests
 
         Assert.Contains(token, written.Split([' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries));
         Assert.Equal(written, Read(written).ToContent());
+    }
+
+    // true, false and null are values (ISO 32000-1 7.3.2 and 7.3.9), not operators, and an operator that this library
+    // does not know may take them. Read as operators, they took the numbers before them, and an array wrote back
+    // without those numbers.
+    [Theory]
+    [InlineData("BX [1 true 2 false 3 null] vendor_op EX", "BX:BX:0 vendor_op:Unknown:1 EX:EX:0", "[1 true 2 false 3 null]")]
+    [InlineData("BX /Tag true vendor_op EX", "BX:BX:0 vendor_op:Unknown:2 EX:EX:0", "/Tag true")]
+    [InlineData("BX null 1 false vendor_op EX", "BX:BX:0 vendor_op:Unknown:3 EX:EX:0", "null 1 false")]
+    public void True_false_and_null_are_operands(string content, string expected, string operands)
+    {
+        var sequence = Read(content);
+        var written = sequence.ToContent();
+
+        Assert.Equal(expected, String.Join(" ", Operators(sequence).Select(Describe)));
+        Assert.Contains(operands, written);
+        var again = Read(written);
+        Assert.Equal(expected, String.Join(" ", Operators(again).Select(Describe)));
+        Assert.Equal(written, again.ToContent());
+    }
+
+    // Text extraction skipped a keyword as an operator it does not know, and with it the strings before it in a TJ
+    // array.
+    [Fact]
+    public void Text_extraction_keeps_the_strings_around_a_keyword_in_an_array()
+    {
+        var page = TextPdf.Page("BT /F1 12 Tf 72 700 Td [(a) true (b)] TJ ET",
+            TextPdf.Standard("/Helvetica", _ => new PdfName("/WinAnsiEncoding")));
+
+        Assert.Equal("ab", TextPdf.Text(page));
     }
 
     [Fact]

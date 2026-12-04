@@ -179,6 +179,13 @@ namespace PdfSharp.Pdf.Content
                         break;
 
                     case CSymbol.Operator:
+                        // The lexer scans the keywords true, false and null as operators, but they are values (ISO
+                        // 32000-1 7.3.2 and 7.3.9) that an operator may take.
+                        if (_lexer.Token is "true" or "false" or "null")
+                        {
+                            _operands.Add(new CLiteral(_lexer.Token));
+                            break;
+                        }
                         var known = CreateOperator();
                         if (known == null)
                             break;

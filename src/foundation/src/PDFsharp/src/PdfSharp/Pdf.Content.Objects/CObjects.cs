@@ -861,6 +861,7 @@ namespace PdfSharp.Pdf.Content.Objects
     /// Represents a literal part a PDF content stream.
     /// Use for the BI and ID operators.
     /// They are parsed literally.
+    /// The keywords true, false and null are operands of this type too (ISO 32000-1 7.3.2 and 7.3.9).
     /// </summary>
     //[DebuggerDisplay("({Name}, operands={Operands.Count})")]
     //[DebuggerDisplay($"{{{nameof(DebuggerDisplay)},nq}}")]
@@ -890,9 +891,12 @@ namespace PdfSharp.Pdf.Content.Objects
             return Value;
         }
 
+        // Followed by a space, as numbers and names are, so that the next token stays apart. The BI and ID operators
+        // write their literals themselves.
         internal override void WriteObject(ContentWriter writer)
         {
             writer.WriteRaw(Value);
+            writer.WriteRaw(' ');
         }
     }
 }
