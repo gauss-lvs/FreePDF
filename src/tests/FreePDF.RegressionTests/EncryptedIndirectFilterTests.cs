@@ -6,6 +6,7 @@
 using System.Diagnostics;
 using System.Text;
 using PdfSharp.Pdf;
+using PdfSharp.Pdf.Advanced;
 using PdfSharp.Pdf.Filters;
 using PdfSharp.Pdf.IO;
 using PdfSharp.Pdf.Security;
@@ -184,33 +185,59 @@ public class EncryptedIndirectFilterTests
         Assert.Equal(Text, Encoding.ASCII.GetString(stream.Value));
     }
 
-    // Many streams may share one long /DecodeParms array. Deciding whether a stream's decryption waits must not walk
-    // that array for each stream: the parameters count only for a crypt filter, and only at its place. Walking it
-    // took 4,000 x 1,000,000 steps here.
-    [Fact]
-    public void Streams_that_share_a_long_parameter_array_open_quickly()
+    // Many streams may share one long value: a /DecodeParms array, or a long name as /Filter. Finding a stream's crypt
+    // filter, and whether its decryption waits, must not walk, copy or rebuild that value for each stream: /DecodeParms
+    // is read only at the place of a /Crypt, and names are compared as they are. Opening took up to 27 s here before.
+    // The shared value is added first, so the parser reads it before the streams.
+    [Theory]
+    [InlineData("parameters")]
+    [InlineData("crypt parameters")]
+    [InlineData("long name")]
+    [InlineData("long name, empty streams")]
+    public void Streams_that_share_a_long_value_open_quickly(string shape)
     {
         const int entries = 1_000_000;
         const int streams = 4_000;
+        // RC4 keeps empty data empty; AES writes an initialization vector for it.
+        bool empty = shape == "long name, empty streams";
         byte[] bytes;
         using (var document = new PdfDocument())
         {
             document.AddPage();
-            var shared = new PdfArray(document);
-            for (int index = 0; index < entries; index++)
-                shared.Elements.Add(PdfNull.Value);
-            document.Internals.AddObject(shared);
+            PdfReference shared;
+            if (shape.StartsWith("long name", StringComparison.Ordinal))
+                shared = new PdfNameObject(document, "/" + new string('A', entries)).Reference!;
+            else
+            {
+                var array = new PdfArray(document);
+                if (shape == "crypt parameters")
+                {
+                    var identity = new PdfDictionary(document);
+                    identity.Elements["/Type"] = new PdfName("/CryptFilterDecodeParms");
+                    identity.Elements["/Name"] = new PdfName("/Identity");
+                    array.Elements.Add(identity);
+                }
+                while (array.Elements.Count < entries)
+                    array.Elements.Add(PdfNull.Value);
+                document.Internals.AddObject(array);
+                shared = array.Reference!;
+            }
             var holders = new PdfArray(document);
             for (int index = 0; index < streams; index++)
             {
                 var holder = new PdfDictionary(document);
                 document.Internals.AddObject(holder);
-                holder.CreateStream(Encoding.ASCII.GetBytes(Text));
-                holder.Elements["/DecodeParms"] = shared.Reference;
+                holder.CreateStream(empty ? [] : Encoding.ASCII.GetBytes(Text));
+                if (shape.StartsWith("long name", StringComparison.Ordinal))
+                    holder.Elements["/Filter"] = shared;
+                else
+                    holder.Elements["/DecodeParms"] = shared;
+                if (shape == "crypt parameters")
+                    holder.Elements["/Filter"] = new PdfName("/Crypt");
                 holders.Elements.Add(holder.Reference!);
             }
             document.Internals.Catalog.Elements["/Holders"] = holders;
-            document.SecurityHandler.SetEncryption(PdfDefaultEncryption.V4UsingAES);
+            document.SecurityHandler.SetEncryption(empty ? PdfDefaultEncryption.V4UsingRC4 : PdfDefaultEncryption.V4UsingAES);
             document.SecuritySettings.UserPassword = "user";
             document.SecuritySettings.OwnerPassword = "owner";
             var saved = new MemoryStream();
@@ -223,7 +250,7 @@ public class EncryptedIndirectFilterTests
         var elapsed = watch.Elapsed;
 
         var last = opened.Internals.Catalog.Elements.GetArray("/Holders")!.Elements.GetDictionary(streams - 1)!;
-        Assert.Equal(Text, Encoding.ASCII.GetString(last.Stream!.Value));
+        Assert.Equal(empty ? "" : Text, Encoding.ASCII.GetString(last.Stream!.Value));
         Assert.True(elapsed < TimeSpan.FromSeconds(5), $"Opening took {elapsed}.");
     }
 }
