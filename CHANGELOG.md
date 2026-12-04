@@ -11,6 +11,10 @@
   Framework. Inline image data that starts with `I`, such as `I(A`, no longer throws a
   `NullReferenceException`, and ">>" in a literal string of an inline dictionary is string data; it threw a
   `ContentReaderException`.
+- Inline image data without a filter ends where its size says (width, height, components and bits per component),
+  when white-space and `EI` follow there. Data that holds white-space and `EI` itself is kept whole, in text
+  extraction and the accessibility scanner too; it could end early. Data whose size does not end at `EI` is read
+  as before, up to the first `EI` between white-space.
 
 ## 7.20.0
 

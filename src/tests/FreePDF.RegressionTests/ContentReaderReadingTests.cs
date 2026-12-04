@@ -35,12 +35,28 @@ public class ContentReaderReadingTests
         Assert.Throws<ContentReaderException>(() => Read(number + " 0 Td"));
     }
 
+    // The data of an inline image is the last literal of the sequence, after the header.
+    static string ImageData(CSequence sequence)
+        => sequence.OfType<COperator>().SelectMany(op => op.Operands).OfType<CLiteral>().Last().Value;
+
     [Theory]
-    [InlineData("q BI /W 3 /H 1 /BPC 8 /CS /G ID I(A EI Q 0 0 m")]
-    [InlineData("q BI /W 4 /H 1 /BPC 8 /CS /G ID xEIx EI Q 0 0 m")]
-    public void Inline_image_data_that_looks_like_an_operator_is_data(string content)
+    [InlineData("q BI /W 3 /H 1 /BPC 8 /CS /G ID I(A EI Q 0 0 m", "I(A")]
+    [InlineData("q BI /W 4 /H 1 /BPC 8 /CS /G ID xEIx EI Q 0 0 m", "xEIx")]
+    // Data without a filter that holds white-space and EI: its length (3 bytes) says where it ends.
+    [InlineData("q BI /W 3 /H 1 /BPC 8 /CS /G ID  EI EI Q 0 0 m", " EI")]
+    [InlineData("q BI /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceRGB ID  EI EI Q 0 0 m", " EI")]
+    [InlineData("q BI /W 24 /H 1 /IM true ID  EI EI Q 0 0 m", " EI")]
+    [InlineData("q BI /W 1 /H 3 /BPC 8 /CS [/I /RGB 1 <000000FFFFFF>] ID  EI EI Q 0 0 m", " EI")]
+    // A length that does not end at EI: the data ends at the first EI, as without a length.
+    [InlineData("q BI /W 4 /H 1 /BPC 8 /CS /G ID abc EI Q 0 0 m", "abc")]
+    // With a filter the length is not known.
+    [InlineData("q BI /W 3 /H 1 /BPC 8 /CS /G /F /AHx ID 414 EI Q 0 0 m", "414")]
+    public void Inline_image_data_that_looks_like_an_operator_is_data(string content, string data)
     {
-        Assert.Equal(["q", "BI", "ID", "EI", "Q", "m"], OperatorNames(Read(content)));
+        var sequence = Read(content);
+
+        Assert.Equal(["q", "BI", "ID", "EI", "Q", "m"], OperatorNames(sequence));
+        Assert.Equal(data, ImageData(sequence));
     }
 
     [Fact]
@@ -70,6 +86,7 @@ public class ContentReaderReadingTests
     [Theory]
     [InlineData(@"(a\8b\9c) Tj", "(a8b9c)")]
     [InlineData("q BI /W 3 /H 1 /BPC 8 /CS /G ID I(A EI Q 0 0 m", "I(A")]
+    [InlineData("q BI /W 3 /H 1 /BPC 8 /CS /G ID  EI EI Q 0 0 m", "ID  EI")]
     [InlineData("/Span << /ActualText (a>>b) >> BDC (x) Tj EMC", "(a>>b)")]
     [InlineData("(\u00FE\u00FF\u0000A\u0000B) Tj", "(\u00FE\u00FF\u0000A\u0000B)")]
     [InlineData("(\u00FF\u00FEA\u0000B\u0000) Tj 0 0 m", "(\u00FF\u00FEA\u0000B\u0000)")]
