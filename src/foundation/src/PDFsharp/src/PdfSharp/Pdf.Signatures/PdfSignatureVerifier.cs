@@ -900,21 +900,23 @@ namespace PdfSharp.Pdf.Signatures
             try
             {
                 var values = new List<ReadOnlyMemory<byte>>();
-                bool present = false;
+                int instances = 0;
                 var attributes = new AsnReader(signedAttributes, AsnEncodingRules.BER).ReadSetOf(new Asn1Tag(TagClass.ContextSpecific, 0));
                 while (attributes.HasData)
                 {
                     var attribute = attributes.ReadSequence();
                     if (attribute.ReadObjectIdentifier() != AlgorithmProtectionOid)
                         continue;
-                    present = true;
+                    instances++;
                     var set = attribute.ReadSetOf();
                     while (set.HasData)
                         values.Add(set.ReadEncodedValue());
                 }
-                if (!present)
+                if (instances == 0)
                     return null;
                 // One attribute with one value (RFC 6211 2).
+                if (instances > 1)
+                    return $"{what} has {instances} CMSAlgorithmProtection attributes; RFC 6211 allows one.";
                 if (values.Count != 1)
                     return $"{what} has {values.Count} CMSAlgorithmProtection values; RFC 6211 allows one.";
 
@@ -943,16 +945,18 @@ namespace PdfSharp.Pdf.Signatures
         // - RSASSA-PSS parameters count with their defaults filled in: a default field compares as identical whether it is
         //   written out or not.
         // - Other parameters compare by their encoded bytes.
-        static string AlgorithmKey(AsnReader identifier)
+        // Parameters are read as identifiers only where RSASSA-PSS puts them (RSASSA-PSS, then MGF1, then a hash), so a
+        // crafted nesting cannot recurse deeper than that.
+        static string AlgorithmKey(AsnReader identifier, int depth = 0)
         {
             var oid = identifier.ReadObjectIdentifier();
             string parameters = "";
             if (identifier.HasData && identifier.PeekTag().HasSameClassAndValue(Asn1Tag.Null))
                 identifier.ReadNull();
-            else if (identifier.HasData && oid == "1.2.840.113549.1.1.10")
+            else if (identifier.HasData && depth == 0 && oid == "1.2.840.113549.1.1.10")
                 parameters = PssKey(identifier.ReadSequence());
-            else if (identifier.HasData && oid == "1.2.840.113549.1.1.8")
-                parameters = AlgorithmKey(identifier.ReadSequence());           // MGF1: the hash's AlgorithmIdentifier
+            else if (identifier.HasData && depth == 1 && oid == "1.2.840.113549.1.1.8")
+                parameters = AlgorithmKey(identifier.ReadSequence(), 2);       // MGF1: the hash's AlgorithmIdentifier
             else if (identifier.HasData)
                 parameters = BitConverter.ToString(identifier.ReadEncodedValue().ToArray());
             identifier.ThrowIfNotEmpty();
@@ -971,7 +975,7 @@ namespace PdfSharp.Pdf.Signatures
                     continue;
                 var value = fields.ReadSequence(tag);
                 if (field < 2)
-                    values[field] = AlgorithmKey(value.ReadSequence());
+                    values[field] = AlgorithmKey(value.ReadSequence(), 1);
                 else
                     values[field] = BitConverter.ToString(value.ReadIntegerBytes().ToArray());
                 value.ThrowIfNotEmpty();

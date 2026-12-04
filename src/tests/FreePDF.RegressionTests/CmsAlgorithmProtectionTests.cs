@@ -32,6 +32,10 @@ public enum AlgorithmProtection
     TwoValues,
     /// <summary>An OCTET STRING in place of the SEQUENCE.</summary>
     Unreadable,
+    /// <summary>The copy, and a second attribute with no values, signed again.</summary>
+    SecondEmptyAttribute,
+    /// <summary>MGF1 identifiers nested 100,000 deep as the signature algorithm.</summary>
+    DeepMaskNesting,
     /// <summary>The copy, with RSASSA-PSS trailerField 1, its default, written out.</summary>
     PssExplicitTrailer,
     /// <summary>The copy, with an RSASSA-PSS salt of 20 bytes in place of the SignerInfo's.</summary>
@@ -50,6 +54,8 @@ public class CmsAlgorithmProtectionTests
     [InlineData(AlgorithmProtection.OtherSignatureParameters, false)]
     [InlineData(AlgorithmProtection.MacAlgorithm, false)]
     [InlineData(AlgorithmProtection.TwoValues, false)]
+    [InlineData(AlgorithmProtection.SecondEmptyAttribute, false)]
+    [InlineData(AlgorithmProtection.DeepMaskNesting, false)]
     [InlineData(AlgorithmProtection.Unreadable, false)]
     public async Task A_signature_is_valid_only_when_its_algorithm_protection_matches(AlgorithmProtection protection, bool valid)
     {
@@ -190,6 +196,12 @@ public class CmsAlgorithmProtectionTests
                 values.Add(Value(digest, Contents(signature)));
                 values.Add(Value(digest, Contents(signature)));
                 break;
+            case AlgorithmProtection.SecondEmptyAttribute:
+                values.Add(Value(digest, Contents(signature)));
+                break;
+            case AlgorithmProtection.DeepMaskNesting:
+                values.Add(Value(digest, [EncodedOid(Mgf1), NestedMgf1(100_000)]));
+                break;
             case AlgorithmProtection.PssExplicitTrailer:
                 values.Add(Value(digest, Contents(Pss(signature, salt: null, trailer: true))));
                 break;
@@ -227,6 +239,112 @@ public class CmsAlgorithmProtectionTests
         while (reader.HasData)
             parts.Add(reader.ReadEncodedValue().ToArray());
         return parts.ToArray();
+    }
+
+    const string Mgf1 = "1.2.840.113549.1.1.8";
+
+    // MGF1 AlgorithmIdentifiers nested depth deep, each the parameters of the one around it. Written from the outside
+    // in to one buffer once the lengths are known: AsnWriter would copy the contents at every level.
+    static byte[] NestedMgf1(int depth)
+    {
+        var oid = EncodedOid(Mgf1);
+        var lengths = new int[depth];
+        int inner = 0;
+        for (int level = depth - 1; level >= 0; level--)
+        {
+            lengths[level] = oid.Length + inner;
+            inner = 1 + LengthOctets(lengths[level]).Length + lengths[level];
+        }
+        var buffer = new byte[inner];
+        int at = 0;
+        for (int level = 0; level < depth; level++)
+        {
+            buffer[at++] = 0x30;
+            var length = LengthOctets(lengths[level]);
+            length.CopyTo(buffer, at);
+            at += length.Length;
+            oid.CopyTo(buffer, at);
+            at += oid.Length;
+        }
+        return buffer;
+    }
+
+    static byte[] EncodedOid(string oid)
+    {
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        writer.WriteObjectIdentifier(oid);
+        return writer.Encode();
+    }
+
+    // A DER length: one byte below 128, else 0x80 plus the count of the big-endian bytes that follow.
+    static byte[] LengthOctets(int length)
+    {
+        if (length < 0x80)
+            return [(byte)length];
+        var bytes = new List<byte>();
+        for (int rest = length; rest > 0; rest >>= 8)
+            bytes.Insert(0, (byte)rest);
+        bytes.Insert(0, (byte)(0x80 | bytes.Count));
+        return bytes.ToArray();
+    }
+
+    // The CMS with a second CMSAlgorithmProtection attribute, one with no values, in its signed attributes, signed
+    // again with the key. .NET merges attributes that have the same OID, so it cannot write two itself.
+    static byte[] WithEmptySecondAttribute(byte[] contentInfo, RSA key)
+    {
+        var outer = new AsnReader(contentInfo, AsnEncodingRules.DER).ReadSequence();
+        var contentType = outer.ReadObjectIdentifier();
+        var signedData = outer.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0)).ReadSequence();
+        var fields = new List<ReadOnlyMemory<byte>>();
+        while (signedData.HasData)
+            fields.Add(signedData.ReadEncodedValue());
+        // signerInfos comes last; this CMS has one SignerInfo, without unsigned attributes.
+        var signerInfo = new AsnReader(fields[fields.Count - 1], AsnEncodingRules.DER).ReadSetOf().ReadSequence();
+        var start = new List<ReadOnlyMemory<byte>> { signerInfo.ReadEncodedValue(), signerInfo.ReadEncodedValue(), signerInfo.ReadEncodedValue() };
+        var attributes = signerInfo.ReadSetOf(new Asn1Tag(TagClass.ContextSpecific, 0));
+        var signatureAlgorithm = signerInfo.ReadEncodedValue();
+        signerInfo.ReadOctetString();
+        signerInfo.ThrowIfNotEmpty();
+
+        // What is signed is the DER of the attributes as a SET (RFC 5652 5.4).
+        var signed = new AsnWriter(AsnEncodingRules.DER);
+        using (signed.PushSetOf())
+        {
+            while (attributes.HasData)
+                signed.WriteEncodedValue(attributes.ReadEncodedValue().Span);
+            using (signed.PushSequence())
+            {
+                signed.WriteObjectIdentifier(Oid);
+                using (signed.PushSetOf())
+                {
+                }
+            }
+        }
+        var signedAttributes = signed.Encode();
+        var signature = key.SignData(signedAttributes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        signedAttributes[0] = 0xA0;                                             // [0] IMPLICIT in the SignerInfo
+
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        using (writer.PushSequence())
+        {
+            writer.WriteObjectIdentifier(contentType);
+            using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0)))
+            using (writer.PushSequence())
+            {
+                for (int field = 0; field < fields.Count - 1; field++)
+                    writer.WriteEncodedValue(fields[field].Span);
+                using (writer.PushSetOf())
+                using (writer.PushSequence())
+                {
+                    foreach (var value in start)
+                        writer.WriteEncodedValue(value.Span);
+                    writer.WriteEncodedValue(signedAttributes);
+                    writer.WriteEncodedValue(signatureAlgorithm.Span);
+                    writer.WriteOctetString(signature);
+                }
+            }
+        }
+        return writer.Encode();
     }
 
     // An RSASSA-PSS AlgorithmIdentifier (RFC 4055 3.1) with its saltLength [2] replaced, or trailerField [3] 1 added.
@@ -340,8 +458,8 @@ public class CmsAlgorithmProtectionTests
                 Assert.True(count > 0, "The stream ended early.");
             }
             var cms = new SignedCms(new ContentInfo(content), detached: true);
+            using var key = certificate.GetRSAPrivateKey()!;
 #if NET8_0_OR_GREATER
-            using var key = certificate.GetRSAPrivateKey();
             var signer = new CmsSigner(SubjectIdentifierType.IssuerAndSerialNumber, certificate, key, padding ?? RSASignaturePadding.Pkcs1);
 #else
             Assert.Null(padding);
@@ -349,6 +467,8 @@ public class CmsAlgorithmProtectionTests
 #endif
             signer.DigestAlgorithm = new Oid("2.16.840.1.101.3.4.2.1");
             Sign(cms, signer, protection);
+            if (protection == AlgorithmProtection.SecondEmptyAttribute)
+                return Task.FromResult(WithEmptySecondAttribute(cms.Encode(), key));
             return Task.FromResult(cms.Encode());
         }
     }
