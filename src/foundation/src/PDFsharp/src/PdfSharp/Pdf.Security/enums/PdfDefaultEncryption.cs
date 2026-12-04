@@ -15,7 +15,7 @@ namespace PdfSharp.Pdf.Security
         None,
 
         /// <summary>
-        /// Use V4UsingAES, the most recent encryption method not requiring PDF 2.0.
+        /// Use V5 (AES-256, PDF 2.0). Until FreePDF 7.20 this was V4UsingAES; use that for readers of PDF 1.6.
         /// </summary>
         Default,
 

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Behaviour change: a password-protected document is encrypted with AES-256 (encryption version 5, revision 6,
+  PDF 2.0) unless you choose otherwise. It was AES-128 (version 4, revision 4, PDF 1.7). This applies when you set
+  only a password, to `PdfDefaultEncryption.Default`, and to a file opened in `Modify` mode whose passwords you set
+  again. For readers that know PDF 1.6 only, call `SetEncryptionToV4UsingAES()` or
+  `SetEncryption(PdfDefaultEncryption.V4UsingAES)` first. A file opened in `Append` mode, or with
+  `DoNotResetEncryption`, keeps its own encryption. Poppler 25.03, MuPDF 1.25.1, qpdf 12.2 and pdf.js 6.5 open
+  the new files with the user password and with the owner password.
 - The signature verifier checks the CMSAlgorithmProtection attribute (RFC 6211) of a signature or time-stamp that
   signs one: its digest and signature algorithms must be the ones the SignerInfo uses. A signature or document
   time-stamp that names others there is Invalid; it was Valid, since neither .NET nor OpenSSL 3.5 checks the

@@ -33,7 +33,8 @@ namespace PdfSharp.Pdf.Security
 
         void SetDefaultEncryption()
         {
-            SetEncryptionToV4UsingAES(); // Initialize with the most recent encryption method not requiring PDF 2.0.
+            // AES-256 (PDF 2.0). It was V4UsingAES, AES-128 with the PDF 1.x key derivation, until FreePDF 7.20.
+            SetEncryptionToV5();
         }
 
         /// <summary>
@@ -1268,7 +1269,7 @@ namespace PdfSharp.Pdf.Security
             None = PdfDefaultEncryption.None,
 
             /// <summary>
-            /// Use V4UsingAES, the most recent encryption method not requiring PDF 2.0.
+            /// Use V5 (AES-256, PDF 2.0). Until FreePDF 7.20 this was V4UsingAES; use that for readers of PDF 1.6.
             /// </summary>
             Default = PdfDefaultEncryption.Default,
 
