@@ -7,7 +7,8 @@
   with every password, while the same file without encryption opened. FreePDF wrote such files itself.
 - A crypt filter (ISO 32000-1 7.6.5) named through a reference, also one inside a `/Filter` array, is used when
   reading and when writing. A stream that named the Identity crypt filter that way was encrypted with the default
-  filter on saving.
+  filter on saving. Changed result: a stream that FreePDF 7.20 or earlier saved that way names Identity but holds
+  encrypted bytes; it now reads as those bytes, as it does in other readers.
 - `PdfPage.HasAnnotations` is false for a page whose `/Annots` is not an array, as `PdfPage.Annotations` reads such
   a page. It threw an `InvalidOperationException` for a dictionary, a number or a name. It is also true once an
   annotation is added to a page that had none; it kept its first answer.

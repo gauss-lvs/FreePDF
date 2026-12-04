@@ -1197,7 +1197,7 @@ namespace PdfSharp.Pdf.IO
                         if (_documentParser._deferredDecryption is { } deferred
                             && pdfObject is PdfDictionary { Stream: not null } stream
                             && stream.Elements[PdfObjectStream.Keys.Type] is not PdfName { Value: "/ObjStm" }
-                            && PdfStandardSecurityHandler.CryptFilterNeedsObjectsNotRead(stream))
+                            && securityHandler.DecryptionNeedsObjectsNotRead(stream))
                         {
                             deferred.Add(stream);
                         }

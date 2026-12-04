@@ -1135,41 +1135,55 @@ namespace PdfSharp.Pdf.Security
         }
 
         /// <summary>
-        /// Whether the crypt filter of a stream depends on an object that is not read yet: /Filter or /DecodeParms, an
-        /// element of their arrays, or the /Type or /Name of a parameter dictionary given as a reference that has no
-        /// value yet. The parser decrypts such a stream once it has read every object.
+        /// Whether the crypt filter of a stream depends on an object that is not read yet: a reference without a value
+        /// as /Filter or one of its elements, or, when the filters name /Crypt, as the parameters at its place or their
+        /// /Type or /Name. The parser decrypts such a stream once it has read every object. As in
+        /// <see cref="NamedCryptFilter"/>, the parameters are looked at only for a crypt filter, and only at its place:
+        /// many streams may share one long /DecodeParms array. Encryption before version 4 has no crypt filters.
         /// </summary>
-        internal static bool CryptFilterNeedsObjectsNotRead(PdfDictionary dictionary)
+        internal bool DecryptionNeedsObjectsNotRead(PdfDictionary dictionary)
         {
-            foreach (var key in (string[])[PdfStream.Keys.Filter, PdfStream.Keys.DecodeParms])
+            if (!VersionSupportsCryptFilter())
+                return false;
+
+            var filter = dictionary.Elements[PdfStream.Keys.Filter];
+            if (NotRead(filter))
+                return true;
+            int cryptIndex = -1;
+            if (Resolved(filter) is PdfArray filters)
             {
-                var value = dictionary.Elements[key];
-                if (NotRead(value))
-                    return true;
-                if (value is PdfReference reference)
-                    value = reference.Value;
-                if (value is PdfArray array)
+                for (int idx = 0; idx < filters.Elements.Count; idx++)
                 {
-                    foreach (var item in array.Elements)
-                    {
-                        if (NotRead(item) || ParametersNotRead(key, item))
-                            return true;
-                    }
+                    var item = filters.Elements[idx];
+                    if (NotRead(item))
+                        return true;
+                    if (cryptIndex < 0 && IsCrypt(item))
+                        cryptIndex = idx;
                 }
-                else if (ParametersNotRead(key, value))
-                    return true;
             }
-            return false;
+            else if (IsCrypt(filter))
+                cryptIndex = 0;
+            if (cryptIndex < 0)
+                return false;
+
+            var decodeParms = dictionary.Elements[PdfStream.Keys.DecodeParms];
+            if (NotRead(decodeParms))
+                return true;
+            PdfItem? entry = Resolved(decodeParms) switch
+            {
+                PdfArray array => cryptIndex < array.Elements.Count ? array.Elements[cryptIndex] : null,
+                { } single when cryptIndex == 0 => single,
+                _ => null
+            };
+            if (NotRead(entry))
+                return true;
+            return Resolved(entry) is PdfDictionary parameters
+                   && (NotRead(parameters.Elements[CryptFilterConstants.DecodeParmsTypeKey])
+                       || NotRead(parameters.Elements[CryptFilterConstants.DecodeParmsNameKey]));
 
             static bool NotRead(PdfItem? item) => item is PdfReference reference && reference.Value == null!;
 
-            static bool ParametersNotRead(string key, PdfItem? item)
-            {
-                if (key != PdfStream.Keys.DecodeParms || Resolved(item) is not PdfDictionary parameters)
-                    return false;
-                return NotRead(parameters.Elements[CryptFilterConstants.DecodeParmsTypeKey])
-                       || NotRead(parameters.Elements[CryptFilterConstants.DecodeParmsNameKey]);
-            }
+            static bool IsCrypt(PdfItem? item) => Resolved(item) is PdfName name && name.Value == CryptFilterConstants.FilterValue;
         }
 
         // The object a reference refers to, and the name an indirect name holds; null for a missing value, a reference
@@ -1190,7 +1204,7 @@ namespace PdfSharp.Pdf.Security
         /// The items of /Filter or /DecodeParms: the one value, or the elements of the array, in their places. Any value
         /// may be indirect (ISO 32000-1 7.3.10), and an indirect name is the name it holds, so a /Crypt given that way
         /// is seen when writing and when reading. A reference without a value is null: the parser decrypts a stream
-        /// that has one after it has read every object (<see cref="CryptFilterNeedsObjectsNotRead"/>), and a typed read
+        /// that has one after it has read every object (<see cref="DecryptionNeedsObjectsNotRead"/>), and a typed read
         /// threw "Indirect reference without value".
         /// </summary>
         static List<PdfItem?> FilterItems(PdfDictionary dictionary, string key)

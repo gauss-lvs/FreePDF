@@ -3,6 +3,7 @@
 // object, opening threw an InvalidOperationException ("Indirect reference without value") with every password, while
 // the same file without encryption opened. FreePDF writes such a file itself. Found on 7.20.0.
 // Original fixtures; MIT, see LICENSE.
+using System.Diagnostics;
 using System.Text;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Filters;
@@ -181,5 +182,48 @@ public class EncryptedIndirectFilterTests
         var stream = document.Internals.Catalog.Elements.GetDictionary("/ProbeStream")!.Stream!;
 
         Assert.Equal(Text, Encoding.ASCII.GetString(stream.Value));
+    }
+
+    // Many streams may share one long /DecodeParms array. Deciding whether a stream's decryption waits must not walk
+    // that array for each stream: the parameters count only for a crypt filter, and only at its place. Walking it
+    // took 4,000 x 1,000,000 steps here.
+    [Fact]
+    public void Streams_that_share_a_long_parameter_array_open_quickly()
+    {
+        const int entries = 1_000_000;
+        const int streams = 4_000;
+        byte[] bytes;
+        using (var document = new PdfDocument())
+        {
+            document.AddPage();
+            var shared = new PdfArray(document);
+            for (int index = 0; index < entries; index++)
+                shared.Elements.Add(PdfNull.Value);
+            document.Internals.AddObject(shared);
+            var holders = new PdfArray(document);
+            for (int index = 0; index < streams; index++)
+            {
+                var holder = new PdfDictionary(document);
+                document.Internals.AddObject(holder);
+                holder.CreateStream(Encoding.ASCII.GetBytes(Text));
+                holder.Elements["/DecodeParms"] = shared.Reference;
+                holders.Elements.Add(holder.Reference!);
+            }
+            document.Internals.Catalog.Elements["/Holders"] = holders;
+            document.SecurityHandler.SetEncryption(PdfDefaultEncryption.V4UsingAES);
+            document.SecuritySettings.UserPassword = "user";
+            document.SecuritySettings.OwnerPassword = "owner";
+            var saved = new MemoryStream();
+            document.Save(saved);
+            bytes = saved.ToArray();
+        }
+
+        var watch = Stopwatch.StartNew();
+        using var opened = PdfReader.Open(new MemoryStream(bytes), "user", PdfDocumentOpenMode.Import);
+        var elapsed = watch.Elapsed;
+
+        var last = opened.Internals.Catalog.Elements.GetArray("/Holders")!.Elements.GetDictionary(streams - 1)!;
+        Assert.Equal(Text, Encoding.ASCII.GetString(last.Stream!.Value));
+        Assert.True(elapsed < TimeSpan.FromSeconds(5), $"Opening took {elapsed}.");
     }
 }
