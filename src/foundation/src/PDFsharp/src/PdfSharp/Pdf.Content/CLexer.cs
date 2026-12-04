@@ -141,12 +141,6 @@ namespace PdfSharp.Pdf.Content
             int biIndex = _tokenStart + 3;
 
             bool ascii85 = false;
-            // The entries of the header, for the length of image data without a filter. An array is "[" and its first
-            // name, enough for an Indexed color space.
-            var header = new Dictionary<string, string>();
-            string? key = null;
-            string? arrayValue = null;
-            int arrayDepth = 0;
             do
             {
                 ScanNextToken();
@@ -155,37 +149,7 @@ namespace PdfSharp.Pdf.Content
 
                 if (!ascii85 && Symbol == CSymbol.Name && Token is "/ASCII85Decode" or "/A85")
                     ascii85 = true;
-
-                if (Symbol == CSymbol.BeginArray)
-                {
-                    if (arrayDepth++ == 0)
-                        arrayValue = "[";
-                }
-                else if (Symbol == CSymbol.EndArray)
-                {
-                    if (arrayDepth > 0 && --arrayDepth == 0 && key != null)
-                    {
-                        header[key] = arrayValue!;
-                        key = null;
-                    }
-                }
-                else if (arrayDepth > 0)
-                {
-                    if (arrayValue == "[" && Symbol == CSymbol.Name)
-                        arrayValue += Token;
-                }
-                else if (key == null)
-                {
-                    if (Symbol == CSymbol.Name)
-                        key = Token;
-                }
-                else
-                {
-                    header[key] = Token;
-                    key = null;
-                }
             } while (Symbol != CSymbol.Operator || Token != "ID");
-            _inlineImageDataLength = InlineImageDataLength(header);
 
             Debug.Assert(Token == "ID");
             _charIndex = _tokenStart;
@@ -202,74 +166,11 @@ namespace PdfSharp.Pdf.Content
         }
 
         /// <summary>
-        /// The number of bytes of inline image data without a filter (ISO 32000-1 8.9.7 and 8.9.5.2): each row
-        /// starts on a byte. Null with a filter, or when the header does not give the size, components and bits in a
-        /// way this reads (a color space from the resources, say).
-        /// </summary>
-        static int? InlineImageDataLength(Dictionary<string, string> header)
-        {
-            if (Entry("/F", "/Filter") != null)
-                return null;
-            if (!TryCount(Entry("/W", "/Width"), out int width) || !TryCount(Entry("/H", "/Height"), out int height))
-                return null;
-
-            int components;
-            int bits;
-            if (Entry("/IM", "/ImageMask") == "true")
-            {
-                components = 1;
-                bits = 1;
-            }
-            else
-            {
-                if (!TryCount(Entry("/BPC", "/BitsPerComponent"), out bits) || bits is not (1 or 2 or 4 or 8 or 16))
-                    return null;
-                components = Entry("/CS", "/ColorSpace") switch
-                {
-                    "/G" or "/DeviceGray" or "[/I" or "[/Indexed" => 1,
-                    "/RGB" or "/DeviceRGB" => 3,
-                    "/CMYK" or "/DeviceCMYK" => 4,
-                    _ => 0
-                };
-                if (components == 0)
-                    return null;
-            }
-
-            long length = ((long)width * components * bits + 7) / 8 * height;
-            return length <= int.MaxValue ? (int)length : null;
-
-            string? Entry(string abbreviation, string name)
-                => header.TryGetValue(abbreviation, out var value) || header.TryGetValue(name, out value) ? value : null;
-
-            static bool TryCount(string? text, out int count)
-                => Int32.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out count) && count > 0;
-        }
-
-        int? _inlineImageDataLength;
-
-        // White-space at the index, then more white-space, EI, and white-space, as the search below needs.
-        bool EndsWithEI(long index)
-        {
-            if (index >= ContLength || !IsWhiteSpace((char)_content[index]))
-                return false;
-            while (index < ContLength && IsWhiteSpace((char)_content[index]))
-                index++;
-            return index + 2 < ContLength && _content[index] == 'E' && _content[index + 1] == 'I'
-                   && IsWhiteSpace((char)_content[index + 2]);
-        }
-
-        /// <summary>
         /// Scans the data of ID a CLiteral.
         /// </summary>
         public CSymbol ScanImageData()
         {
             int idIndex = _tokenStart + 3;
-
-            // Data without a filter may hold '<ws>EI<ws>' itself. When white-space and EI follow the data where its
-            // length says it ends, the search starts there; otherwise at the start of the data.
-            if (_inlineImageDataLength is { } length && EndsWithEI(idIndex + (long)length))
-                SetPosition(idIndex + length);
-            _inlineImageDataLength = null;
 
             // Look for '<ws>EI<ws>', as 'EI' may be part of the binary image data here too.
             int eiIndex = -1;
