@@ -1,0 +1,162 @@
+// A stream's /Filter may be an indirect reference (ISO 32000-1 7.3.10 allows any value to be indirect). In a file
+// encrypted with crypt filters (encryption V4 or V5) whose stream names its filter through a reference to a later
+// object, opening threw an InvalidOperationException ("Indirect reference without value") with every password, while
+// the same file without encryption opened. FreePDF writes such a file itself. Found on 7.20.0.
+// Original fixtures; MIT, see LICENSE.
+using System.Text;
+using PdfSharp.Pdf;
+using PdfSharp.Pdf.Filters;
+using PdfSharp.Pdf.IO;
+using PdfSharp.Pdf.Security;
+using Xunit;
+
+namespace FreePDF.RegressionTests;
+
+public class EncryptedIndirectFilterTests
+{
+    const string Text = "The data behind an indirect /Filter.";
+
+    static byte[] Compressed() => Filtering.FlateDecode.Encode(Encoding.ASCII.GetBytes(Text), PdfFlateEncodeMode.Default);
+
+    // A stream object whose /Filter refers to a name object written after it.
+    static byte[] FileWithIndirectFilter(PdfDefaultEncryption encryption)
+    {
+        using var document = new PdfDocument();
+        document.AddPage();
+        var holder = new PdfDictionary(document);
+        document.Internals.AddObject(holder);
+        holder.CreateStream(Compressed());
+        var filter = new PdfNameObject(document, "/FlateDecode");
+        holder.Elements["/Filter"] = filter.Reference;
+        document.Internals.Catalog.Elements["/ProbeStream"] = holder.Reference;
+        Assert.True(filter.Reference!.ObjectNumber > holder.Reference!.ObjectNumber);
+        if (encryption != PdfDefaultEncryption.None)
+        {
+            document.SecurityHandler.SetEncryption(encryption);
+            document.SecuritySettings.UserPassword = "user";
+            document.SecuritySettings.OwnerPassword = "owner";
+        }
+        var saved = new MemoryStream();
+        document.Save(saved);
+        return saved.ToArray();
+    }
+
+    public static TheoryData<PdfDefaultEncryption, PdfDocumentOpenMode, string> Cases()
+    {
+        var data = new TheoryData<PdfDefaultEncryption, PdfDocumentOpenMode, string>();
+        foreach (var encryption in new[] { PdfDefaultEncryption.None, PdfDefaultEncryption.V1, PdfDefaultEncryption.V2With128Bits,
+                     PdfDefaultEncryption.V4UsingRC4, PdfDefaultEncryption.V4UsingAES, PdfDefaultEncryption.V5 })
+        {
+            data.Add(encryption, PdfDocumentOpenMode.Import, "user");
+            data.Add(encryption, PdfDocumentOpenMode.Modify, "owner");
+        }
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_stream_whose_filter_is_an_indirect_reference_opens_and_reads(PdfDefaultEncryption encryption, PdfDocumentOpenMode mode, string password)
+    {
+        var bytes = FileWithIndirectFilter(encryption);
+
+        using var document = encryption == PdfDefaultEncryption.None
+            ? PdfReader.Open(new MemoryStream(bytes), mode)
+            : PdfReader.Open(new MemoryStream(bytes), password, mode);
+        var stream = document.Internals.Catalog.Elements.GetDictionary("/ProbeStream")!.Stream!;
+
+        Assert.Equal(Text, Encoding.ASCII.GetString(stream.UnfilteredValue));
+    }
+
+    [Theory]
+    [InlineData(PdfDefaultEncryption.V4UsingAES)]
+    [InlineData(PdfDefaultEncryption.V5)]
+    public void Saving_again_keeps_the_stream_readable(PdfDefaultEncryption encryption)
+    {
+        var bytes = FileWithIndirectFilter(encryption);
+        var resaved = new MemoryStream();
+        using (var document = PdfReader.Open(new MemoryStream(bytes), "owner", PdfDocumentOpenMode.Modify))
+            document.Save(resaved);
+
+        using var reopened = PdfReader.Open(new MemoryStream(resaved.ToArray()), "user", PdfDocumentOpenMode.Import);
+        var stream = reopened.Internals.Catalog.Elements.GetDictionary("/ProbeStream")!.Stream!;
+        Assert.Equal(Text, Encoding.ASCII.GetString(stream.UnfilteredValue));
+    }
+
+    // A stream that names a crypt filter (ISO 32000-1 7.6.5), with the name or its parameters in a later object.
+    // "name": /Filter refers to the name /Crypt. "name in array": /Filter is an array that refers to it.
+    // "parameters": /Filter is /Crypt and /DecodeParms refers to the parameters.
+    static byte[] FileWithCryptFilter(PdfDefaultEncryption encryption, string shape, string cryptFilterName)
+    {
+        using var document = new PdfDocument();
+        document.AddPage();
+        var holder = new PdfDictionary(document);
+        document.Internals.AddObject(holder);
+        holder.CreateStream(Encoding.ASCII.GetBytes(Text));
+        var parameters = new PdfDictionary(document);
+        parameters.Elements["/Type"] = new PdfName("/CryptFilterDecodeParms");
+        parameters.Elements["/Name"] = new PdfName(cryptFilterName);
+        switch (shape)
+        {
+            case "name":
+                holder.Elements["/Filter"] = new PdfNameObject(document, "/Crypt").Reference;
+                holder.Elements["/DecodeParms"] = parameters;
+                break;
+            case "name in array":
+                holder.Elements["/Filter"] = new PdfArray(document, new PdfNameObject(document, "/Crypt").Reference!);
+                holder.Elements["/DecodeParms"] = new PdfArray(document, parameters);
+                break;
+            case "parameters":
+                holder.Elements["/Filter"] = new PdfName("/Crypt");
+                document.Internals.AddObject(parameters);
+                holder.Elements["/DecodeParms"] = parameters.Reference;
+                break;
+        }
+        document.Internals.Catalog.Elements["/ProbeStream"] = holder.Reference;
+        document.SecurityHandler.SetEncryption(encryption);
+        document.SecuritySettings.UserPassword = "user";
+        document.SecuritySettings.OwnerPassword = "owner";
+        var saved = new MemoryStream();
+        document.Save(saved);
+        return saved.ToArray();
+    }
+
+    public static TheoryData<PdfDefaultEncryption, string> CryptFilterCases()
+    {
+        var data = new TheoryData<PdfDefaultEncryption, string>();
+        foreach (var encryption in new[] { PdfDefaultEncryption.V4UsingRC4, PdfDefaultEncryption.V4UsingAES, PdfDefaultEncryption.V5 })
+        {
+            foreach (var shape in new[] { "name", "name in array", "parameters" })
+                data.Add(encryption, shape);
+        }
+        return data;
+    }
+
+    // The crypt filter Identity leaves the stream as it is: the reader must see it before it decrypts, or it
+    // decrypts data that was never encrypted.
+    [Theory]
+    [MemberData(nameof(CryptFilterCases))]
+    public void An_identity_crypt_filter_in_a_later_object_leaves_the_stream_unencrypted(PdfDefaultEncryption encryption, string shape)
+    {
+        var bytes = FileWithCryptFilter(encryption, shape, "/Identity");
+        Assert.Contains(Text, Encoding.ASCII.GetString(bytes));
+
+        using var document = PdfReader.Open(new MemoryStream(bytes), "user", PdfDocumentOpenMode.Import);
+        var stream = document.Internals.Catalog.Elements.GetDictionary("/ProbeStream")!.Stream!;
+
+        Assert.Equal(Text, Encoding.ASCII.GetString(stream.Value));
+    }
+
+    // The crypt filter StdCF encrypts the stream: the reader must see it to decrypt the stream with it.
+    [Theory]
+    [MemberData(nameof(CryptFilterCases))]
+    public void A_named_crypt_filter_in_a_later_object_decrypts_the_stream(PdfDefaultEncryption encryption, string shape)
+    {
+        var bytes = FileWithCryptFilter(encryption, shape, "/StdCF");
+        Assert.DoesNotContain(Text, Encoding.ASCII.GetString(bytes));
+
+        using var document = PdfReader.Open(new MemoryStream(bytes), "user", PdfDocumentOpenMode.Import);
+        var stream = document.Internals.Catalog.Elements.GetDictionary("/ProbeStream")!.Stream!;
+
+        Assert.Equal(Text, Encoding.ASCII.GetString(stream.Value));
+    }
+}

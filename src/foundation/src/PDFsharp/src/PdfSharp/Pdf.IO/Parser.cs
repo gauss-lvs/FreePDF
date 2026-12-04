@@ -905,6 +905,9 @@ namespace PdfSharp.Pdf.IO
         // Set on the document's parser while it reads an indirect /Length.
         bool _readingStreamLength;
 
+        // Set on the document's parser while it reads the object of an indirect /Filter or /DecodeParms.
+        bool _readingFilter;
+
         // On an object stream's parser: the objects read from it, and the bytes they spanned. On the document's parser:
         // the same for the objects, trailers and cross-reference streams read from the file.
         HashSet<PdfObjectID>? _spannedObjects;
@@ -1147,6 +1150,64 @@ namespace PdfSharp.Pdf.IO
         }
 
         /// <summary>
+        /// Reads the objects that a stream's /Filter and /DecodeParms refer to when the file has not reached them yet:
+        /// the value itself, or the elements of its array. Decryption must know whether the stream names a crypt filter
+        /// (ISO 32000-1 7.6.5), and any value may be indirect (7.3.10). An encrypted file whose stream refers to a later
+        /// object for its filter did not open. One level only: while such an object is read, the filters of the streams
+        /// it reads are not followed, and a reference that cannot be read counts as no filter.
+        /// </summary>
+        void ReadFilterObjects(PdfObject pdfObject, SuppressExceptions? suppressObjectOrderExceptions)
+        {
+            if (pdfObject is not PdfDictionary { Stream: not null } dict || _documentParser._readingFilter)
+                return;
+
+            foreach (var key in FilterKeys)
+            {
+                var value = dict.Elements[key];
+                if (value is PdfReference reference)
+                {
+                    if (!ReadFilterObject(dict, key, reference, suppressObjectOrderExceptions))
+                        return;
+                    value = reference.Value;
+                }
+                if (value is not PdfArray array)
+                    continue;
+                foreach (var element in array.Elements.OfType<PdfReference>().ToList())
+                {
+                    if (!ReadFilterObject(dict, key, element, suppressObjectOrderExceptions))
+                        return;
+                }
+            }
+        }
+
+        // False when the read was suppressed for now (an object that is not available yet), as for an indirect /Length.
+        bool ReadFilterObject(PdfDictionary dict, string key, PdfReference reference, SuppressExceptions? suppressObjectOrderExceptions)
+        {
+            if (reference.Value != null!)
+                return true;
+
+            var state = SaveState();
+            _documentParser._readingFilter = true;
+            try
+            {
+                ReadIndirectObject(reference, suppressObjectOrderExceptions);
+            }
+            catch (Exception ex) when (!IsLimitExceeded(ex))
+            {
+                PdfSharpLogHost.Logger.LogError("The {Key} of object '{Object}' refers to an object that cannot be read: {Message}",
+                    key, dict.ObjectID.ToString(), ex.Message);
+            }
+            finally
+            {
+                _documentParser._readingFilter = false;
+            }
+            RestoreState(state);
+            return !SuppressExceptions.HasError(suppressObjectOrderExceptions);
+        }
+
+        static readonly string[] FilterKeys = [PdfDictionary.PdfStream.Keys.Filter, PdfDictionary.PdfStream.Keys.DecodeParms];
+
+        /// <summary>
         /// Reads the PdfObject of the reference, no matter if it’s saved at document level or inside an ObjectStream.
         /// </summary>
         internal PdfObject ReadIndirectObject(PdfReference pdfReference, SuppressExceptions? suppressObjectOrderExceptions, bool withoutDecrypting = false)
@@ -1186,8 +1247,13 @@ namespace PdfSharp.Pdf.IO
                         ChargeFileSpan(_lexer.TokenStart - pdfReference.Position);
 
                     // Decrypt file level object.
-                    if (!withoutDecrypting)
-                        _document.EffectiveSecurityHandler?.DecryptObject(pdfObject);
+                    if (!withoutDecrypting && _document.EffectiveSecurityHandler is { } securityHandler)
+                    {
+                        ReadFilterObjects(pdfObject, suppressObjectOrderExceptions);
+                        if (SuppressExceptions.HasError(suppressObjectOrderExceptions))
+                            return null!;
+                        securityHandler.DecryptObject(pdfObject);
+                    }
                 }
 
                 // Set maximum object number.

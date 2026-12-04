@@ -1103,7 +1103,7 @@ namespace PdfSharp.Pdf.Security
         /// </summary>
         internal static string? NamedCryptFilter(PdfDictionary dictionary)
         {
-            var filters = dictionary.Elements.ArrayOrSingleItem.GetAll(PdfStream.Keys.Filter).ToList();
+            var filters = FilterItems(dictionary, PdfStream.Keys.Filter);
             // ReSharper disable once SuspiciousTypeConversion.Global
             var cryptFilterValue = filters.OfType<PdfName>().FirstOrDefault(x => x.Equals(CryptFilterConstants.FilterValue));
             if (cryptFilterValue is null)
@@ -1112,7 +1112,7 @@ namespace PdfSharp.Pdf.Security
             // The parameters at the crypt filter's place; without any, the filter is Identity. An array may hold them by
             // reference; one to an object not read yet is no parameters.
             var filterIndex = filters.IndexOf(cryptFilterValue);
-            var decodeParms = dictionary.Elements.ArrayOrSingleItem.GetAll(PdfStream.Keys.DecodeParms).ToList();
+            var decodeParms = FilterItems(dictionary, PdfStream.Keys.DecodeParms);
             PdfItem? entry = null;
             if (filterIndex < decodeParms.Count)
                 entry = decodeParms[filterIndex];
@@ -1131,6 +1131,31 @@ namespace PdfSharp.Pdf.Security
             if (!elements.ContainsKey(CryptFilterConstants.DecodeParmsNameKey))
                 return CryptFilterConstants.IdentityFilterValue;
             return elements.GetName(CryptFilterConstants.DecodeParmsNameKey);
+        }
+
+        /// <summary>
+        /// The items of /Filter or /DecodeParms: the one value, or the elements of the array, in their places. Any value
+        /// may be indirect (ISO 32000-1 7.3.10), and an indirect name is the name it holds, so a /Crypt given that way
+        /// is seen when writing and when reading. A reference to an object that is not read yet stays a reference: the
+        /// parser reads such objects before it decrypts the stream, and a typed read threw "Indirect reference without
+        /// value".
+        /// </summary>
+        static List<PdfItem> FilterItems(PdfDictionary dictionary, string key)
+        {
+            var value = dictionary.Elements[key];
+            if (value is null)
+                return [];
+            value = Resolved(value);
+            if (value is PdfArray array)
+                return [.. array.Elements.Select(Resolved)];
+            return [value];
+
+            static PdfItem Resolved(PdfItem item)
+            {
+                if (item is PdfReference { Value: { } target })
+                    item = target;
+                return item is PdfNameObject nameObject ? new PdfName(nameObject.Value) : item;
+            }
         }
 
         /// <summary>
