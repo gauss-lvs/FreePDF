@@ -4,7 +4,8 @@
 
 - A file encrypted with crypt filters (encryption V4 or V5) whose stream gives its `/Filter` or `/DecodeParms` as a
   reference to a later object opens. It threw an `InvalidOperationException` ("Indirect reference without value")
-  with every password, while the same file without encryption opened. FreePDF wrote such files itself.
+  with every password, while the same file without encryption opened. FreePDF wrote such files itself. The same for
+  a stream whose `/Type` is such a reference; it threw a `NullReferenceException`.
 - A crypt filter (ISO 32000-1 7.6.5) named through a reference, also one inside a `/Filter` array, is used when
   reading and when writing. A stream that named the Identity crypt filter that way was encrypted with the default
   filter on saving. Changed result: a stream that FreePDF 7.20 or earlier saved that way names Identity but holds

@@ -69,6 +69,54 @@ public class EncryptedIndirectFilterTests
         Assert.Equal(Text, Encoding.ASCII.GetString(stream.UnfilteredValue));
     }
 
+    // Decryption reads a stream's own /Type too (cross-reference, metadata and embedded file streams), so a /Type that
+    // refers to an object written after the stream must be read first. With "after crypt", /Filter is [/Crypt R] with
+    // the Identity filter and R also refers to a later object; only that reference made the stream wait before.
+    [Theory]
+    [InlineData(PdfDefaultEncryption.V4UsingRC4, "/Holder", false)]
+    [InlineData(PdfDefaultEncryption.V4UsingAES, "/Holder", false)]
+    [InlineData(PdfDefaultEncryption.V5, "/Holder", false)]
+    [InlineData(PdfDefaultEncryption.V4UsingAES, "/EmbeddedFile", false)]
+    [InlineData(PdfDefaultEncryption.V5, "/EmbeddedFile", false)]
+    [InlineData(PdfDefaultEncryption.V4UsingAES, "/Metadata", false)]
+    [InlineData(PdfDefaultEncryption.V5, "/Metadata", false)]
+    [InlineData(PdfDefaultEncryption.V4UsingAES, "/Holder", true)]
+    [InlineData(PdfDefaultEncryption.V5, "/Holder", true)]
+    public void A_stream_whose_type_is_an_indirect_reference_opens_and_reads(PdfDefaultEncryption encryption, string type, bool afterCrypt)
+    {
+        byte[] bytes;
+        using (var document = new PdfDocument())
+        {
+            document.AddPage();
+            var holder = new PdfDictionary(document);
+            document.Internals.AddObject(holder);
+            holder.CreateStream(Encoding.ASCII.GetBytes(Text));
+            var typeName = new PdfNameObject(document, type);
+            holder.Elements["/Type"] = typeName.Reference;
+            if (afterCrypt)
+            {
+                holder.Elements["/Filter"] = new PdfArray(document, new PdfName("/Crypt"),
+                    new PdfNameObject(document, "/ASCIIHexDecode").Reference!);
+                var identity = new PdfDictionary(document);
+                identity.Elements["/Name"] = new PdfName("/Identity");
+                holder.Elements["/DecodeParms"] = new PdfArray(document, identity, PdfNull.Value);
+            }
+            document.Internals.Catalog.Elements["/ProbeStream"] = holder.Reference;
+            Assert.True(typeName.Reference!.ObjectNumber > holder.Reference!.ObjectNumber);
+            document.SecurityHandler.SetEncryption(encryption);
+            document.SecuritySettings.UserPassword = "user";
+            document.SecuritySettings.OwnerPassword = "owner";
+            var saved = new MemoryStream();
+            document.Save(saved);
+            bytes = saved.ToArray();
+        }
+
+        using var opened = PdfReader.Open(new MemoryStream(bytes), "user", PdfDocumentOpenMode.Import);
+        var stream = opened.Internals.Catalog.Elements.GetDictionary("/ProbeStream")!.Stream!;
+
+        Assert.Equal(Text, Encoding.ASCII.GetString(stream.Value));
+    }
+
     // Saved again with its encryption, in Modify mode and as an incremental update in Append mode.
     [Theory]
     [InlineData(PdfDefaultEncryption.V4UsingRC4, PdfDocumentOpenMode.Modify)]

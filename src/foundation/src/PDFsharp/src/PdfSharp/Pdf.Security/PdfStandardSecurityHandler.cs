@@ -1124,14 +1124,16 @@ namespace PdfSharp.Pdf.Security
 
         /// <summary>
         /// Whether the crypt filter of a stream depends on an object that is not read yet: a reference without a value
-        /// on the way <see cref="FindCryptFilter"/> takes, or as the /Type or /Name of the parameters it finds. The
-        /// parser decrypts such a stream once it has read every object. Encryption before version 4 has no crypt
-        /// filters.
+        /// as the stream's /Type (<see cref="GetCryptFilter(PdfDictionary, bool)"/> reads it), on the way
+        /// <see cref="FindCryptFilter"/> takes, or as the /Type or /Name of the parameters it finds. The parser decrypts
+        /// such a stream once it has read every object. Encryption before version 4 has no crypt filters.
         /// </summary>
         internal bool DecryptionNeedsObjectsNotRead(PdfDictionary dictionary)
         {
             if (!VersionSupportsCryptFilter())
                 return false;
+            if (NotRead(dictionary.Elements[PdfCrossReferenceStream.Keys.Type]))
+                return true;
             FindCryptFilter(dictionary, out var entry, out bool notRead);
             return notRead
                    || (entry is PdfDictionary parameters
