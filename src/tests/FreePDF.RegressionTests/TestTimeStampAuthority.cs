@@ -42,6 +42,9 @@ sealed class TestTimeStampAuthority : IDisposable
 
     public int Requests { get; private set; }
 
+    /// <summary>The CMSAlgorithmProtection attribute the tokens carry (see CmsAlgorithmProtectionTests); none when null.</summary>
+    public AlgorithmProtection? AlgorithmProtection { get; set; }
+
     public Task<byte[]> RespondAsync(byte[] requestDer)
     {
         Requests++;
@@ -61,7 +64,10 @@ sealed class TestTimeStampAuthority : IDisposable
             DigestAlgorithm = new Oid(rsa ? "2.16.840.1.101.3.4.2.1" : "2.16.840.1.101.3.4.2.3"),
         };
         signer.SignedAttributes.Add(SigningCertificateV2(Certificate));
-        signed.ComputeSignature(signer);
+        if (AlgorithmProtection is { } protection)
+            CmsAlgorithmProtectionTests.Sign(signed, signer, protection);
+        else
+            signed.ComputeSignature(signer);
 
         var writer = new AsnWriter(AsnEncodingRules.DER);
         using (writer.PushSequence())           // TimeStampResp
