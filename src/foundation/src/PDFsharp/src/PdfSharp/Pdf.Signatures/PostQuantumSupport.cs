@@ -67,7 +67,7 @@ namespace PdfSharp.Pdf.Signatures
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static bool VerifyMLDsa(X509Certificate2 signer, string oid, byte[] data, byte[] signature)
         {
-            if (!HasMLDsa || signer.PublicKey.Oid.Value != oid)
+            if (!HasMLDsa || !KeyMatches(signer, oid))
                 return false;
             var parameterSet = MLDsaAlgorithm.MLDsa87;
             if (oid == Prefix + "17")
@@ -82,7 +82,7 @@ namespace PdfSharp.Pdf.Signatures
         public static bool VerifySlhDsa(X509Certificate2 signer, string oid, byte[] data, byte[] signature)
         {
 #if NET10_0_OR_GREATER
-            if (!HasSlhDsa || signer.PublicKey.Oid.Value != oid)
+            if (!HasSlhDsa || !KeyMatches(signer, oid))
                 return false;
             try
             {
@@ -95,6 +95,15 @@ namespace PdfSharp.Pdf.Signatures
 #else
             return false;
 #endif
+        }
+
+        // The certificate's key is of the signature's algorithm and has no parameters, as RFC 9881 requires for ML-DSA
+        // keys (.NET's own SubjectPublicKeyInfo import refuses parameters for both algorithms). The ML-DSA check imports
+        // the raw key, so they would go unchecked otherwise.
+        static bool KeyMatches(X509Certificate2 signer, string oid)
+        {
+            var key = signer.PublicKey;
+            return key.Oid.Value == oid && (key.EncodedParameters == null || key.EncodedParameters.RawData.Length == 0);
         }
 
         // False also when the type or the assembly is not there or does not have the member.

@@ -12,6 +12,8 @@
   "cannot check" here.
 - A signature or document time-stamp made with ML-DSA or SLH-DSA on a platform without the algorithm is
   Indeterminate, and its reason names the algorithm. On .NET Framework a genuine SLH-DSA signature was Invalid.
+- On .NET Framework (the netstandard2.0 build), a document time-stamp is Indeterminate: that build does not check
+  document time-stamps. It was Invalid, whatever its algorithm.
 
 ## 7.19.1
 

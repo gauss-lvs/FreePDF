@@ -105,11 +105,18 @@ public sealed class TestPki : IDisposable
     /// <summary>The key of a certificate this PKI made.</summary>
     public TestKey KeyOf(X509Certificate2 certificate) => _keys[certificate.Thumbprint];
 
-    // The certificate the generator signs for the request, with the key attached; the PKI keeps the key.
+    // The certificate the generator signs for the request, with the key attached; the PKI keeps the key. attach: false
+    // for a key .NET does not import (the PKI signs with the kept key only).
     X509Certificate2 Issue(CertificateRequest request, TestKey key, X500DistinguishedName issuerName, X509SignatureGenerator generator,
-        DateTimeOffset from, DateTimeOffset until)
+        DateTimeOffset from, DateTimeOffset until, bool attach = true)
     {
-        using var issued = request.Create(issuerName, generator, from, until, Serial());
+        var issued = request.Create(issuerName, generator, from, until, Serial());
+        if (!attach)
+        {
+            _keys[issued.Thumbprint] = key;
+            return issued;
+        }
+        using var withoutKey = issued;
         var withKey = key.Attach(issued);
         _keys[withKey.Thumbprint] = key;
         return withKey;
@@ -356,7 +363,7 @@ public sealed class TestPki : IDisposable
         var responder = Responder == OcspResponder.Issuer
             ? issuer
             : ResponderFor(issuer, Responder == OcspResponder.ForgedDelegated, Responder == OcspResponder.DelegatedUnverifiablePss,
-                noCheck: Responder != OcspResponder.DelegatedWithoutNoCheck);
+                noCheck: Responder != OcspResponder.DelegatedWithoutNoCheck, keyParameters: Responder == OcspResponder.DelegatedWithKeyParameters);
 
         var data = new AsnWriter(AsnEncodingRules.DER);
         using (data.PushSequence())                                                          // ResponseData
@@ -435,9 +442,10 @@ public sealed class TestPki : IDisposable
     // A responder certificate with id-kp-OCSPSigning and id-pkix-ocsp-nocheck. The forgery names the real CA as its
     // issuer but is signed by another key. unverifiablePss: the CA signs the responder's certificate as UnverifiablePss
     // does.
-    X509Certificate2 ResponderFor(X509Certificate2 issuer, bool forged, bool unverifiablePss = false, bool noCheck = true)
+    X509Certificate2 ResponderFor(X509Certificate2 issuer, bool forged, bool unverifiablePss = false, bool noCheck = true,
+        bool keyParameters = false)
     {
-        var cacheKey = issuer.Thumbprint + (unverifiablePss ? "/pss" : "") + (noCheck ? "" : "/check");
+        var cacheKey = issuer.Thumbprint + (unverifiablePss ? "/pss" : "") + (noCheck ? "" : "/check") + (keyParameters ? "/parameters" : "");
         if (_responders.TryGetValue((cacheKey, forged), out var cached))
             return cached;
         var signingKey = KeyOf(issuer);
@@ -447,13 +455,15 @@ public sealed class TestPki : IDisposable
             _keys["forged " + cacheKey] = signingKey;
         }
         var key = NewKey();
-        var request = Request("CN=FreePDF test OCSP responder", key);
+        var request = keyParameters
+            ? new CertificateRequest(new X500DistinguishedName("CN=FreePDF test OCSP responder"), key.PublicKeyWithNullParameters, HashAlgorithmName.SHA256)
+            : Request("CN=FreePDF test OCSP responder", key);
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.9") }, true));
         if (noCheck)
             request.CertificateExtensions.Add(new X509Extension("1.3.6.1.5.5.7.48.1.5", [0x05, 0x00], false));   // id-pkix-ocsp-nocheck
         var responder = Issue(request, key, issuer.SubjectName, unverifiablePss ? signingKey.UnverifiablePssGenerator : signingKey.Generator,
-            CaFrom, CaUntil);
+            CaFrom, CaUntil, attach: !keyParameters);
         _responders[(cacheKey, forged)] = responder;
         return responder;
     }
@@ -471,6 +481,9 @@ public sealed class TestPki : IDisposable
         DelegatedUnverifiablePss,
         /// <summary>A responder certificate that the CA issued, without id-pkix-ocsp-nocheck.</summary>
         DelegatedWithoutNoCheck,
+        /// <summary>A responder certificate that the CA issued whose ML-DSA public key has NULL parameters (RFC 9881
+        /// forbids parameters). ML-DSA PKIs only.</summary>
+        DelegatedWithKeyParameters,
         /// <summary>A responder certificate with the CA's name as issuer, signed by another key.</summary>
         ForgedDelegated,
     }

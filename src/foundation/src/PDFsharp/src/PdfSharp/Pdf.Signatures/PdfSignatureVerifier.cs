@@ -817,6 +817,7 @@ namespace PdfSharp.Pdf.Signatures
             }
 #else
             result._reasons.Add("Document time-stamps are checked on .NET 8 or later only.");
+            notCheckable = true;
             return null;
 #endif
         }
@@ -1762,7 +1763,8 @@ namespace PdfSharp.Pdf.Signatures
         }
 
         // RSASSA-PSS-params (RFC 4055 3.1): hashAlgorithm [0] (SHA-1), maskGenAlgorithm [1] (MGF1 with SHA-1),
-        // saltLength [2] (20), trailerField [3] (1); a signature's AlgorithmIdentifier must carry them.
+        // saltLength [2] (20), trailerField [3] (1); a signature's AlgorithmIdentifier must carry them. Nothing else may
+        // follow a field: the outer signatureAlgorithm of a CRL or an OCSP response is not signed.
         static SignatureAlgorithm Pss(AsnReader identifier, string oid)
         {
             try
@@ -1770,6 +1772,7 @@ namespace PdfSharp.Pdf.Signatures
                 if (!identifier.HasData)
                     return default;
                 var parameters = identifier.ReadSequence();
+                identifier.ThrowIfNotEmpty();
                 string hashOid = "1.3.14.3.2.26";
                 string maskHashOid = hashOid;
                 int saltLength = 20;
@@ -1779,23 +1782,34 @@ namespace PdfSharp.Pdf.Signatures
                 var saltTag = new Asn1Tag(TagClass.ContextSpecific, 2, true);
                 var trailerTag = new Asn1Tag(TagClass.ContextSpecific, 3, true);
                 if (parameters.HasData && parameters.PeekTag() == hashTag)
-                    hashOid = parameters.ReadSequence(hashTag).ReadSequence().ReadObjectIdentifier();
+                {
+                    var field = parameters.ReadSequence(hashTag);
+                    hashOid = ReadHashAlgorithm(field);
+                    field.ThrowIfNotEmpty();
+                }
                 if (parameters.HasData && parameters.PeekTag() == maskTag)
                 {
-                    var mask = parameters.ReadSequence(maskTag).ReadSequence();
+                    var field = parameters.ReadSequence(maskTag);
+                    var mask = field.ReadSequence();
+                    field.ThrowIfNotEmpty();
                     if (mask.ReadObjectIdentifier() != "1.2.840.113549.1.1.8")
                         return default;
-                    maskHashOid = mask.ReadSequence().ReadObjectIdentifier();
+                    maskHashOid = ReadHashAlgorithm(mask);
+                    mask.ThrowIfNotEmpty();
                 }
-                if (parameters.HasData && parameters.PeekTag() == saltTag
-                    && !parameters.ReadSequence(saltTag).TryReadInt32(out saltLength))
+                if (parameters.HasData && parameters.PeekTag() == saltTag)
                 {
-                    return default;
+                    var field = parameters.ReadSequence(saltTag);
+                    if (!field.TryReadInt32(out saltLength))
+                        return default;
+                    field.ThrowIfNotEmpty();
                 }
-                if (parameters.HasData && parameters.PeekTag() == trailerTag
-                    && !parameters.ReadSequence(trailerTag).TryReadInt32(out trailer))
+                if (parameters.HasData && parameters.PeekTag() == trailerTag)
                 {
-                    return default;
+                    var field = parameters.ReadSequence(trailerTag);
+                    if (!field.TryReadInt32(out trailer))
+                        return default;
+                    field.ThrowIfNotEmpty();
                 }
                 if (parameters.HasData || maskHashOid != hashOid || trailer != 1 || HashFromOid(hashOid) is not { } hash
                     || saltLength != HashLength(hash))
@@ -1808,6 +1822,17 @@ namespace PdfSharp.Pdf.Signatures
             {
                 return default;
             }
+        }
+
+        // A hash AlgorithmIdentifier in RSASSA-PSS-params: the OID, with NULL parameters or none (RFC 4055 2.1).
+        static string ReadHashAlgorithm(AsnReader reader)
+        {
+            var identifier = reader.ReadSequence();
+            var oid = identifier.ReadObjectIdentifier();
+            if (identifier.HasData)
+                identifier.ReadNull();
+            identifier.ThrowIfNotEmpty();
+            return oid;
         }
 
         static int HashLength(HashAlgorithmName hash)

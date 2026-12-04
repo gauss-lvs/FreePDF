@@ -93,6 +93,10 @@ public sealed class TestKey : IDisposable
 #endif
     }
 
+    /// <summary>The ML-DSA public key with NULL parameters, which RFC 9881 forbids.</summary>
+    public PublicKey PublicKeyWithNullParameters
+        => new(new Oid(MLDsa65Oid), new AsnEncodedData([0x05, 0x00]), new AsnEncodedData(_mlDsa!.ExportMLDsaPublicKey()));
+
     public PublicKey PublicKey
     {
         get

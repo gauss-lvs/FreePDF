@@ -132,7 +132,99 @@ public class PostQuantumSignatureTests
         Assert.NotEqual(PdfSignatureStatus.Valid, changed.Status);
     }
 
+    // RFC 9881: an ML-DSA public key has no parameters. Responses from a responder certificate whose key has NULL
+    // parameters are not used, though the CA signed that certificate and the responses verify with the raw key.
+    [KeyAlgorithmFact(TestKeyAlgorithm.MLDsa65)]
+    public async Task An_OCSP_response_from_an_ML_DSA_key_with_parameters_is_not_used()
+    {
+        using var pki = new TestPki(algorithm: TestKeyAlgorithm.MLDsa65) { Responder = TestPki.OcspResponder.DelegatedWithKeyParameters };
+        var bt = Sign(pki, timeStamp: true);
+        var rootCrl = pki.Crl(pki.Root);
+        var authority = pki.OcspResponseFor(pki.TimeStampAuthority, pki.Intermediate);
+        var signer = pki.OcspResponseFor(pki.Signer, pki.Intermediate);
+
+        var result = Assert.Single(await PdfSignatureVerifier.VerifyAsync(WithDss(pki, bt, [authority, signer], [rootCrl]),
+            Options(pki, PdfRevocationCheck.Document)));
+
+        Assert.NotEqual(PdfRevocationStatus.Good, result.Revocation);
+        Assert.NotEqual(PdfSignatureStatus.Valid, result.Status);
+    }
+
     // ===== RSASSA-PSS parameters .NET does not verify =====
+
+    // A CRL's outer signatureAlgorithm is not signed. Written again with the same RSASSA-PSS parameters the CRL is used;
+    // with a second INTEGER in saltLength, which RFC 4055 does not allow, it is not.
+    [Fact]
+    public async Task A_CRL_whose_RSASSA_PSS_parameters_carry_extra_data_is_not_used()
+    {
+        using var pki = new TestPki(algorithm: TestKeyAlgorithm.RsaPss);
+        var bt = Sign(pki, timeStamp: true);
+        var rootCrl = pki.Crl(pki.Root);
+        var authority = pki.OcspResponseFor(pki.TimeStampAuthority, pki.Intermediate);
+        var crl = pki.Crl(pki.Intermediate);
+
+        var rewritten = Assert.Single(await PdfSignatureVerifier.VerifyAsync(
+            WithDss(pki, bt, [authority], [rootCrl, WithOuterAlgorithm(crl, PssSha256(extraSalt: false))]), Options(pki, PdfRevocationCheck.Document)));
+        var extra = Assert.Single(await PdfSignatureVerifier.VerifyAsync(
+            WithDss(pki, bt, [authority], [rootCrl, WithOuterAlgorithm(crl, PssSha256(extraSalt: true))]), Options(pki, PdfRevocationCheck.Document)));
+
+        Assert.Equal(PdfRevocationStatus.Good, rewritten.Revocation);
+        Assert.NotEqual(PdfRevocationStatus.Good, extra.Revocation);
+        Assert.NotEqual(PdfSignatureStatus.Valid, extra.Status);
+    }
+
+    // RSASSA-PSS with SHA-256, MGF1 with SHA-256 and a 32-byte salt; extraSalt adds INTEGER 64 after the 32.
+    static byte[] PssSha256(bool extraSalt)
+    {
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        using (writer.PushSequence())
+        {
+            writer.WriteObjectIdentifier("1.2.840.113549.1.1.10");
+            using (writer.PushSequence())
+            {
+                using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true)))
+                using (writer.PushSequence())
+                {
+                    writer.WriteObjectIdentifier("2.16.840.1.101.3.4.2.1");
+                    writer.WriteNull();
+                }
+                using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 1, true)))
+                using (writer.PushSequence())
+                {
+                    writer.WriteObjectIdentifier("1.2.840.113549.1.1.8");
+                    using (writer.PushSequence())
+                    {
+                        writer.WriteObjectIdentifier("2.16.840.1.101.3.4.2.1");
+                        writer.WriteNull();
+                    }
+                }
+                using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 2, true)))
+                {
+                    writer.WriteInteger(32);
+                    if (extraSalt)
+                        writer.WriteInteger(64);
+                }
+            }
+        }
+        return writer.Encode();
+    }
+
+    // The CRL with another outer signatureAlgorithm; the signature covers tbsCertList only.
+    static byte[] WithOuterAlgorithm(byte[] crl, byte[] algorithm)
+    {
+        var outer = new AsnReader(crl, AsnEncodingRules.DER).ReadSequence();
+        var tbs = outer.ReadEncodedValue();
+        outer.ReadEncodedValue();
+        var signature = outer.ReadEncodedValue();
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        using (writer.PushSequence())
+        {
+            writer.WriteEncodedValue(tbs.Span);
+            writer.WriteEncodedValue(algorithm);
+            writer.WriteEncodedValue(signature.Span);
+        }
+        return writer.Encode();
+    }
 
     // A CRL signed with RSASSA-PSS whose salt is not as long as the hash: .NET checks only that salt length, so such a
     // CRL is "cannot check", not good and not broken.
@@ -247,6 +339,21 @@ public class PostQuantumSignatureTests
 
     // A B-B signature for Assets/PostQuantum, with the intermediate, the root and their CRLs in the DSS. The CRLs are
     // current until the CAs expire (2036), like the certificates, so the file checks the same for years.
+    // A document time-stamp by the PKI's authority, with the intermediate and the root in the DSS, for Assets/PostQuantum.
+    internal static byte[] DocumentTimeStampForFixture(TestPki pki)
+    {
+        using var authority = new TestTimeStampAuthority(null, pki.TimeStampAuthority);
+        using var document = new PdfDocument();
+        var page = document.AddPage();
+        using (var gfx = XGraphics.FromPdfPage(page))
+            gfx.DrawString("Post-quantum document time-stamp", new XFont("FreePDF Synthetic", 12), XBrushes.Black, 36, 100);
+        DigitalSignatureHandler.ForDocument(document,
+            new PdfTimeStampSigner(authority.RespondAsync, PdfMessageDigestType.SHA512) { TimeStampReserve = 32768 }, new DigitalSignatureOptions());
+        using var output = new MemoryStream();
+        document.Save(output);
+        return WithDss(pki, output.ToArray(), [], []);
+    }
+
     internal static byte[] SignForFixture(TestPki pki)
     {
         pki.CrlValidUntil = new DateTimeOffset(2036, 1, 1, 0, 0, 0, TimeSpan.Zero);

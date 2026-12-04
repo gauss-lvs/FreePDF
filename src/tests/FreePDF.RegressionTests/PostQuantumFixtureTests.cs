@@ -62,6 +62,26 @@ public class PostQuantumFixtureTests
         Assert.Equal(supported ? PdfSignatureStatus.Invalid : PdfSignatureStatus.Indeterminate, result.Status);
     }
 
+    // A document time-stamp made with the algorithm: Valid where it is checked, which needs .NET 8 or later as well,
+    // Indeterminate elsewhere. Before, every document time-stamp was Invalid on .NET Framework (netstandard2.0).
+    [Theory]
+    [InlineData("mldsa65", "ML-DSA")]
+    [InlineData("slhdsa-sha2-128s", "SLH-DSA")]
+    public async Task A_post_quantum_document_time_stamp_is_valid_where_the_platform_checks_it_and_indeterminate_elsewhere(string name,
+        string algorithm)
+    {
+#if NET8_0_OR_GREATER
+        bool checks = Supported(algorithm);
+#else
+        bool checks = false;   // document time-stamps are checked on .NET 8 or later
+#endif
+        var pdf = File.ReadAllBytes(Asset(name + "-document-timestamp.pdf"));
+
+        var result = Assert.Single(await PdfSignatureVerifier.VerifyAsync(pdf, Options(name, PdfRevocationCheck.None)));
+
+        Assert.True(result.Status == (checks ? PdfSignatureStatus.Valid : PdfSignatureStatus.Indeterminate), string.Join(" | ", result.Reasons));
+    }
+
     // Whether the platform has the algorithm; a failure when the environment says it must.
     static bool Supported(string algorithm)
     {
@@ -71,11 +91,11 @@ public class PostQuantumFixtureTests
         return supported;
     }
 
-    // The fixture's root; the intermediate and the CRLs are in the file's DSS.
-    static PdfSignatureVerificationOptions Options(string name) => new()
+    // The fixture's root; the intermediate and, in the signed files, the CRLs are in the file's DSS.
+    static PdfSignatureVerificationOptions Options(string name, PdfRevocationCheck revocation = PdfRevocationCheck.Document) => new()
     {
         TrustedRoots = [Load(File.ReadAllBytes(Asset(name + "-root.cer")))],
-        Revocation = PdfRevocationCheck.Document,
+        Revocation = revocation,
     };
 
     static X509Certificate2 Load(byte[] der)
@@ -108,7 +128,7 @@ public class PostQuantumFixtureTests
     // Writes the fixtures into the source tree: FREEPDF_WRITE_PQ_FIXTURES=1 dotnet test -f net10.0 --filter
     // "FullyQualifiedName~PostQuantumFixtureTests.Write_the_fixtures" on a platform with both algorithms (Linux with
     // OpenSSL 3.5 or later). A B-B signature with SHA-512 in a PKI of one algorithm whose certificates run to 2036; the
-    // intermediate, the root and their CRLs go in the DSS.
+    // intermediate, the root and their CRLs go in the DSS. And a document time-stamp by the PKI's authority.
     [WriteFixturesFact]
     public void Write_the_fixtures()
     {
@@ -120,6 +140,7 @@ public class PostQuantumFixtureTests
             using var pki = new TestPki(TimeSpan.FromDays(3650), algorithm);
             var signed = PostQuantumSignatureTests.SignForFixture(pki);
             File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), signed);
+            File.WriteAllBytes(Path.Combine(folder, name + "-document-timestamp.pdf"), PostQuantumSignatureTests.DocumentTimeStampForFixture(pki));
             File.WriteAllBytes(Path.Combine(folder, name + "-root.cer"), pki.Root.RawData);
         }
     }
