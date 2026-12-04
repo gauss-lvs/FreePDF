@@ -1,6 +1,6 @@
 # FreePDF changelog
 
-## Unreleased
+## 7.20.0
 
 - Behaviour change: a password-protected document is encrypted with AES-256 (encryption version 5, revision 6,
   PDF 2.0) unless you choose otherwise. It was AES-128 (version 4, revision 4, PDF 1.7). This applies when you set
