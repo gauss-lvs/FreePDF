@@ -153,9 +153,14 @@ public class PostQuantumSignatureTests
     // ===== RSASSA-PSS parameters .NET does not verify =====
 
     // A CRL's outer signatureAlgorithm is not signed. Written again with the same RSASSA-PSS parameters the CRL is used;
-    // with a second INTEGER in saltLength, which RFC 4055 does not allow, it is not.
-    [Fact]
-    public async Task A_CRL_whose_RSASSA_PSS_parameters_carry_extra_data_is_not_used()
+    // with a value RFC 4055 does not allow after a field (in hashAlgorithm, in the MGF1 identifier, in saltLength, or
+    // after the parameters), it is not.
+    [Theory]
+    [InlineData(PssExtra.Hash)]
+    [InlineData(PssExtra.Mask)]
+    [InlineData(PssExtra.Salt)]
+    [InlineData(PssExtra.Identifier)]
+    public async Task A_CRL_whose_RSASSA_PSS_parameters_carry_extra_data_is_not_used(PssExtra where)
     {
         using var pki = new TestPki(algorithm: TestKeyAlgorithm.RsaPss);
         var bt = Sign(pki, timeStamp: true);
@@ -164,17 +169,21 @@ public class PostQuantumSignatureTests
         var crl = pki.Crl(pki.Intermediate);
 
         var rewritten = Assert.Single(await PdfSignatureVerifier.VerifyAsync(
-            WithDss(pki, bt, [authority], [rootCrl, WithOuterAlgorithm(crl, PssSha256(extraSalt: false))]), Options(pki, PdfRevocationCheck.Document)));
+            WithDss(pki, bt, [authority], [rootCrl, WithOuterAlgorithm(crl, PssSha256(PssExtra.None))]), Options(pki, PdfRevocationCheck.Document)));
         var extra = Assert.Single(await PdfSignatureVerifier.VerifyAsync(
-            WithDss(pki, bt, [authority], [rootCrl, WithOuterAlgorithm(crl, PssSha256(extraSalt: true))]), Options(pki, PdfRevocationCheck.Document)));
+            WithDss(pki, bt, [authority], [rootCrl, WithOuterAlgorithm(crl, PssSha256(where))]), Options(pki, PdfRevocationCheck.Document)));
 
         Assert.Equal(PdfRevocationStatus.Good, rewritten.Revocation);
         Assert.NotEqual(PdfRevocationStatus.Good, extra.Revocation);
         Assert.NotEqual(PdfSignatureStatus.Valid, extra.Status);
     }
 
-    // RSASSA-PSS with SHA-256, MGF1 with SHA-256 and a 32-byte salt; extraSalt adds INTEGER 64 after the 32.
-    static byte[] PssSha256(bool extraSalt)
+    public enum PssExtra { None, Hash, Mask, Salt, Identifier }
+
+    // RSASSA-PSS with SHA-256, MGF1 with SHA-256 and a 32-byte salt, with INTEGER 64 added where asked: after the hash
+    // AlgorithmIdentifier in hashAlgorithm, after the MGF1 AlgorithmIdentifier in maskGenAlgorithm, after the 32 in
+    // saltLength, or after the parameters.
+    static byte[] PssSha256(PssExtra extra)
     {
         var writer = new AsnWriter(AsnEncodingRules.DER);
         using (writer.PushSequence())
@@ -183,28 +192,38 @@ public class PostQuantumSignatureTests
             using (writer.PushSequence())
             {
                 using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true)))
-                using (writer.PushSequence())
                 {
-                    writer.WriteObjectIdentifier("2.16.840.1.101.3.4.2.1");
-                    writer.WriteNull();
-                }
-                using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 1, true)))
-                using (writer.PushSequence())
-                {
-                    writer.WriteObjectIdentifier("1.2.840.113549.1.1.8");
                     using (writer.PushSequence())
                     {
                         writer.WriteObjectIdentifier("2.16.840.1.101.3.4.2.1");
                         writer.WriteNull();
                     }
+                    if (extra == PssExtra.Hash)
+                        writer.WriteInteger(64);
+                }
+                using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 1, true)))
+                {
+                    using (writer.PushSequence())
+                    {
+                        writer.WriteObjectIdentifier("1.2.840.113549.1.1.8");
+                        using (writer.PushSequence())
+                        {
+                            writer.WriteObjectIdentifier("2.16.840.1.101.3.4.2.1");
+                            writer.WriteNull();
+                        }
+                    }
+                    if (extra == PssExtra.Mask)
+                        writer.WriteInteger(64);
                 }
                 using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 2, true)))
                 {
                     writer.WriteInteger(32);
-                    if (extraSalt)
+                    if (extra == PssExtra.Salt)
                         writer.WriteInteger(64);
                 }
             }
+            if (extra == PssExtra.Identifier)
+                writer.WriteInteger(64);
         }
         return writer.Encode();
     }
