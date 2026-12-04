@@ -5,10 +5,16 @@
 - Behaviour change: a password-protected document is encrypted with AES-256 (encryption version 5, revision 6,
   PDF 2.0) unless you choose otherwise. It was AES-128 (version 4, revision 4, PDF 1.7). This applies when you set
   only a password, to `PdfDefaultEncryption.Default`, and to a file opened in `Modify` mode whose passwords you set
-  again. For readers that know PDF 1.6 only, call `SetEncryptionToV4UsingAES()` or
-  `SetEncryption(PdfDefaultEncryption.V4UsingAES)` first. A file opened in `Append` mode, or with
-  `DoNotResetEncryption`, keeps its own encryption. Poppler 25.03, MuPDF 1.25.1, qpdf 12.2 and pdf.js 6.5 open
-  the new files with the user password and with the owner password.
+  again. For readers without AES-256, call `SetEncryptionToV4UsingAES()` or
+  `SetEncryption(PdfDefaultEncryption.V4UsingAES)` first; that writes AES-128 in a PDF 1.7 file. A file opened in
+  `Append` mode, or with `DoNotResetEncryption`, keeps its own encryption. Poppler 25.03, MuPDF 1.25.1, qpdf 12.2
+  and pdf.js 6.5 open the new files with the user password and with the owner password.
+- AES-256 accepts a password with a character outside the Basic Multilingual Plane, such as an emoji. Saving threw an
+  `ArgumentException`, because SASLprep read the second half of the surrogate pair from the wrong position.
+- Encrypting a document again with AES-256 moves every crypt filter of its earlier encryption to AES-256. A file whose
+  AES-128 encryption had a crypt filter besides StdCF could not be saved.
+- Saving an encrypted document raises its PDF version to the one its encryption needs, also when the version was
+  lowered after the encryption was chosen. Such a file was written with, for example, AES-256 under a PDF 1.6 header.
 - The signature verifier checks the CMSAlgorithmProtection attribute (RFC 6211) of a signature or time-stamp that
   signs one: its digest and signature algorithms must be the ones the SignerInfo uses. A signature or document
   time-stamp that names others there is Invalid; it was Valid, since neither .NET nor OpenSSL 3.5 checks the

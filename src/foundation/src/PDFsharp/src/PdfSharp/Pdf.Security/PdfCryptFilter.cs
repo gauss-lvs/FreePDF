@@ -75,6 +75,17 @@ namespace PdfSharp.Pdf.Security
             _parentStandardSecurityHandler?.Document.SetRequiredVersion(20);
         }
 
+        /// <summary>
+        /// Moves the crypt filter to AESV3, the one crypt filter method of encryption version 5, and keeps its AuthEvent.
+        /// </summary>
+        internal void SetMethodToAESForV5()
+        {
+            var authEvent = Elements.GetName(Keys.AuthEvent);
+            SetEncryptionToAESForV5();
+            if (authEvent == "/EFOpen")
+                SetAuthEventForEmbeddedFiles();
+        }
+
         void Initialize(CryptFilterMethod method, int lengthValue = 40)
         {
             CheckLength(method, lengthValue);

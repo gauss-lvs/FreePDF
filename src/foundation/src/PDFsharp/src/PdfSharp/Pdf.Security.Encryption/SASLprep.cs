@@ -69,7 +69,7 @@ namespace PdfSharp.Pdf.Security.Encryption
                 if (Char.IsHighSurrogate(c))
                 {
                     // Found a code point defined by two chars, the high surrogate and the following low surrogate.
-                    codePoint = Char.ConvertToUtf32(c, normalized[c + 1]);
+                    codePoint = Char.ConvertToUtf32(c, normalized[i + 1]);
                     charCount = 2;
                 }
                 else

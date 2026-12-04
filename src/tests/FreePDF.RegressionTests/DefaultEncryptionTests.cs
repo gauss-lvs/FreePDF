@@ -1,6 +1,6 @@
 // The default encryption is AES-256: encryption version 5, revision 6, the AESV3 crypt filter, in a PDF 2.0 file
 // (ISO 32000-2 7.6.4). It was AES-128 (version 4, revision 4, AESV2) in a PDF 1.7 file. PdfDefaultEncryption.V4UsingAES
-// still writes that one, for readers that know PDF 1.6 only. A file opened for an update, or with
+// still writes that one, for readers without AES-256. A file opened for an update, or with
 // DoNotResetEncryption, keeps its own encryption. Original test code; MIT, see LICENSE.
 using System.Text.RegularExpressions;
 using PdfSharp.Drawing;
@@ -83,8 +83,67 @@ public class DefaultEncryptionTests
         AssertOpens(pdf);
     }
 
-    // One page, encrypted with the given choice (none: only the passwords are set), user "user", owner "owner".
-    static byte[] Encrypted(PdfDefaultEncryption? encryption)
+    // Encryption version 5 has one crypt filter method, AESV3 (ISO 32000-2 7.6.5), so a crypt filter of the file's
+    // earlier encryption moves to it too, not only StdCF.
+    [Fact]
+    public void An_AES_128_file_with_its_own_crypt_filter_encrypted_again_gets_AES_256()
+    {
+        var original = WithOwnCryptFilter();
+        AssertAes128(original);
+        using var document = PdfReader.Open(new MemoryStream(original), "owner", PdfDocumentOpenMode.Modify);
+        document.SecuritySettings.UserPassword = "user";
+        document.SecuritySettings.OwnerPassword = "owner";
+
+        var pdf = Saved(document);
+
+        AssertAes256(pdf);
+        AssertOpens(pdf);
+        using var reopened = PdfReader.Open(new MemoryStream(pdf), "user", PdfDocumentOpenMode.Import);
+        Assert.Equal("Own crypt filter", reopened.Info.Title);
+        var filters = reopened.SecurityHandler.Elements.GetDictionary("/CF")!;
+        Assert.Equal("/AESV3", filters.Elements.GetDictionary("/MyCF")!.Elements.GetName("/CFM"));
+        Assert.Equal("/MyCF", reopened.SecurityHandler.Elements.GetName("/StmF"));
+    }
+
+    // SASLprep reads a character outside the Basic Multilingual Plane as a surrogate pair.
+    [Fact]
+    public void A_password_with_a_character_outside_the_BMP_opens_the_file()
+    {
+        const string password = "user\U0001F600";
+
+        var pdf = Encrypted(null, password);
+
+        AssertAes256(pdf);
+        using (var read = PdfReader.Open(new MemoryStream(pdf), password, PdfDocumentOpenMode.Import))
+            Assert.Equal(1, read.PageCount);
+        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(pdf), "user", PdfDocumentOpenMode.Import));
+    }
+
+    // Half a surrogate pair is no character. The Unicode normalization before SASLprep refuses it.
+    [Fact]
+    public void A_password_ending_in_half_a_surrogate_pair_is_refused()
+    {
+        var exception = Record.Exception(() => Encrypted(null, "user\uD83D"));
+
+        Assert.IsType<ArgumentException>(exception);
+        Assert.Contains("password", exception!.Message);
+    }
+
+    // The version an encryption needs wins over a lower one the caller sets after choosing the encryption.
+    [Theory]
+    [InlineData(null, 16, "%PDF-2.0")]
+    [InlineData(PdfDefaultEncryption.V4UsingAES, 14, "%PDF-1.6")]
+    public void A_lower_version_set_after_the_password_is_raised_to_what_the_encryption_needs(
+        PdfDefaultEncryption? encryption, int version, string header)
+    {
+        var pdf = Encrypted(encryption, then: document => document.Version = version);
+
+        Assert.StartsWith(header, TestPdf.Latin1.GetString(pdf, 0, 8));
+        AssertOpens(pdf);
+    }
+
+    // One page, encrypted with the given choice (none: only the passwords are set), owner password "owner".
+    static byte[] Encrypted(PdfDefaultEncryption? encryption, string userPassword = "user", Action<PdfDocument>? then = null)
     {
         using var document = new PdfDocument();
         document.Options.Layout = PdfWriterLayout.Compact;
@@ -93,6 +152,26 @@ public class DefaultEncryptionTests
             graphics.DrawRectangle(XBrushes.Red, 10, 10, 50, 50);
         if (encryption is { } chosen)
             document.SecurityHandler.SetEncryption(chosen);
+        document.SecuritySettings.UserPassword = userPassword;
+        document.SecuritySettings.OwnerPassword = "owner";
+        then?.Invoke(document);
+        return Saved(document);
+    }
+
+    // AES-128 with a second AESV2 crypt filter, MyCF, that encrypts the streams and strings in place of StdCF.
+    static byte[] WithOwnCryptFilter()
+    {
+        using var document = new PdfDocument();
+        document.Options.Layout = PdfWriterLayout.Compact;
+        var page = document.AddPage();
+        using (var graphics = XGraphics.FromPdfPage(page))
+            graphics.DrawRectangle(XBrushes.Red, 10, 10, 50, 50);
+        document.Info.Title = "Own crypt filter";
+        var handler = document.SecurityHandler;
+        handler.SetEncryptionToV4UsingAES();
+        var own = handler.CreateCryptFilter();
+        own.SetEncryptionToAESForV4();
+        handler.AddCryptFilter("MyCF", own, asDefault: true);
         document.SecuritySettings.UserPassword = "user";
         document.SecuritySettings.OwnerPassword = "owner";
         return Saved(document);

@@ -18,7 +18,7 @@ namespace PdfSharp.Pdf.Security.Encryption
     {
         public PdfEncryptionV5(PdfStandardSecurityHandler securityHandler) : base(securityHandler)
         {
-            SecurityHandler.Document.SetRequiredVersion(20);
+            RequireVersion(20);
         }
 
         /// <summary>

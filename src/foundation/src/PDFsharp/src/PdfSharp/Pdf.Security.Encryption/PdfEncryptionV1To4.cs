@@ -26,7 +26,7 @@ namespace PdfSharp.Pdf.Security.Encryption
         {
             Initialize(1, 40);
             SecurityHandler.RemoveCryptFilters();
-            SecurityHandler.Document.SetRequiredVersion(12);
+            RequireVersion(12);
         }
 
         /// <summary>
@@ -37,7 +37,7 @@ namespace PdfSharp.Pdf.Security.Encryption
         {
             Initialize(2, length);
             SecurityHandler.RemoveCryptFilters();
-            SecurityHandler.Document.SetRequiredVersion(14);
+            RequireVersion(14);
         }
 
         /// <summary>
@@ -49,7 +49,7 @@ namespace PdfSharp.Pdf.Security.Encryption
         {
             Initialize(4, 128, encryptMetadata);
             SecurityHandler.GetOrAddStandardCryptFilter().SetEncryptionToRC4ForV4();
-            SecurityHandler.Document.SetRequiredVersion(15);
+            RequireVersion(15);
         }
 
         /// <summary>
@@ -60,7 +60,7 @@ namespace PdfSharp.Pdf.Security.Encryption
         {
             Initialize(4, 128, encryptMetadata);
             SecurityHandler.GetOrAddStandardCryptFilter().SetEncryptionToAESForV4();
-            SecurityHandler.Document.SetRequiredVersion(16);
+            RequireVersion(16);
         }
 
         /// <summary>
