@@ -291,6 +291,15 @@ harmless), with the reasons. It is a technical
 check: EU trusted lists, qualified status and signature policies are not
 checked. Time-stamps are checked on .NET 8 or later.
 
+Signatures, certificates, CRLs, OCSP responses and time-stamps made with the
+post-quantum algorithms are checked where .NET has the algorithm. ML-DSA
+(FIPS 204) is there on .NET 10 with OpenSSL 3.5 or later, and on Windows
+versions with ML-DSA in CNG (Windows Server 2025), also for .NET 8 and .NET
+Framework. SLH-DSA (FIPS 205) is there on .NET 10 with OpenSSL 3.5 or later
+only. Elsewhere such a signature is `Indeterminate`, and its reason names the
+algorithm. RSASSA-PSS is checked with the parameters .NET verifies: MGF1 with
+the signature's hash and a salt as long as the hash.
+
 ## Project status
 
 FreePDF **7.0** adopts the verified MIT `7.0.0-preview-1` source, carries

@@ -53,7 +53,13 @@ sealed class TestTimeStampAuthority : IDisposable
             Time ?? DateTimeOffset.UtcNow, nonce: request.GetNonce());
 
         var signed = new SignedCms(new ContentInfo(TstInfoContentType, info.Encode()));
-        var signer = new CmsSigner(Certificate) { IncludeOption = X509IncludeOption.EndCertOnly, DigestAlgorithm = new Oid("2.16.840.1.101.3.4.2.1") };
+        // SHA-256 for RSA; SHA-512 for ML-DSA and SLH-DSA (RFC 9882, RFC 9814).
+        bool rsa = Certificate.PublicKey.Oid.Value == "1.2.840.113549.1.1.1";
+        var signer = new CmsSigner(Certificate)
+        {
+            IncludeOption = X509IncludeOption.EndCertOnly,
+            DigestAlgorithm = new Oid(rsa ? "2.16.840.1.101.3.4.2.1" : "2.16.840.1.101.3.4.2.3"),
+        };
         signer.SignedAttributes.Add(SigningCertificateV2(Certificate));
         signed.ComputeSignature(signer);
 

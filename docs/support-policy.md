@@ -295,8 +295,12 @@ take reader options for the file they open. Text extraction, the accessibility
 scan and XMP metadata keep their own limits. The signature check
 is a technical check: EU trusted lists,
 qualified status, signature policies and ETSI validation reports are not
-covered, and RSASSA-PSS signatures on certificates, OCSP responses and CRLs are
-not verified. Since 7.10.1 an OCSP response or CRL that FreePDF cannot read,
+covered. Since 7.20.0, RSASSA-PSS signatures on certificates, OCSP responses
+and CRLs are verified when their parameters are the ones .NET checks (MGF1 with
+the signature's hash and a salt as long as the hash); with other parameters
+they count as data FreePDF cannot verify. ML-DSA and SLH-DSA signatures are
+checked where .NET has the algorithm (see the README); elsewhere a signature or
+time-stamp made with them is Indeterminate. Since 7.10.1 an OCSP response or CRL that FreePDF cannot read,
 parse or verify, and that could revoke a certificate, keeps that certificate
 from being shown as not revoked, so the signature is at best Indeterminate.
 With `PdfRevocationCheck.Online`, a current answer fetched from the issuer's

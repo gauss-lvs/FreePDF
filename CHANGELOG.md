@@ -1,5 +1,18 @@
 # FreePDF changelog
 
+## Unreleased
+
+- The signature verifier checks certificate, CRL and OCSP signatures made with ML-DSA-44, -65 and -87 (RFC 9881)
+  and with the twelve SLH-DSA parameter sets, where .NET has the algorithm, and RSASSA-PSS with the parameters
+  .NET verifies (MGF1 with the signature's hash, a salt as long as the hash). It knew RSA with PKCS #1 v1.5 and
+  ECDSA only, so revocation data signed otherwise was not used, and a B-LT signature in such a PKI was at best
+  Indeterminate. ML-DSA is there on .NET 10 with OpenSSL 3.5 or later and on Windows with ML-DSA in CNG (Windows
+  Server 2025), for .NET 8 and .NET Framework through Microsoft.Bcl.Cryptography. SLH-DSA is there on .NET 10
+  with OpenSSL 3.5 or later; .NET 10 marks its type experimental, and a runtime that changes it makes SLH-DSA
+  "cannot check" here.
+- A signature or document time-stamp made with ML-DSA or SLH-DSA on a platform without the algorithm is
+  Indeterminate, and its reason names the algorithm. On .NET Framework a genuine SLH-DSA signature was Invalid.
+
 ## 7.19.1
 
 - Opening a page whose `/Annots` array is an object of its own and holds numbers, names or strings no longer

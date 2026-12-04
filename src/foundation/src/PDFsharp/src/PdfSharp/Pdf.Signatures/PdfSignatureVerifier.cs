@@ -282,13 +282,14 @@ namespace PdfSharp.Pdf.Signatures
             SignedCms? cms = null;
             (DateTimeOffset Time, X509Certificate2 Authority, string HashOid, List<X509Certificate2> Certificates)? stamp = null;
             bool documentTimeStamp = result.Kind == PdfSignatureKind.DocumentTimeStamp || result.SubFilter == "ETSI.RFC3161";
+            bool notCheckable = false;
             if (documentTimeStamp)
             {
-                stamp = CheckDocumentTimeStamp(contents, covered, result);
+                stamp = CheckDocumentTimeStamp(contents, covered, result, out notCheckable);
             }
             else if (result.SubFilter is "adbe.pkcs7.detached" or "ETSI.CAdES.detached" or "adbe.pkcs7.sha1")
             {
-                (cms, signerInfo, stamp) = CheckCms(contents, covered, result);
+                (cms, signerInfo, stamp) = CheckCms(contents, covered, result, out notCheckable);
             }
             else
             {
@@ -298,7 +299,8 @@ namespace PdfSharp.Pdf.Signatures
             }
             if (!result.Intact)
             {
-                result.Status = PdfSignatureStatus.Invalid;
+                // Not checkable here (ML-DSA or SLH-DSA without .NET support) is neither intact nor broken.
+                result.Status = notCheckable ? PdfSignatureStatus.Indeterminate : PdfSignatureStatus.Invalid;
                 return;
             }
             var signer = result.Signer!;
@@ -662,9 +664,11 @@ namespace PdfSharp.Pdf.Signatures
 
         // ===== CMS signatures =====
 
+        // notCheckable: the signature is in an algorithm this platform cannot check (see PostQuantumSupport).
         static (SignedCms? Cms, SignerInfo? SignerInfo, (DateTimeOffset, X509Certificate2, string, List<X509Certificate2>)? Stamp) CheckCms(byte[] contents,
-            byte[] covered, PdfSignatureVerification result)
+            byte[] covered, PdfSignatureVerification result, out bool notCheckable)
         {
+            notCheckable = false;
             SignedCms cms;
             try
             {
@@ -702,6 +706,12 @@ namespace PdfSharp.Pdf.Signatures
                 result._reasons.Add("The signer's certificate is not in the CMS.");
                 return (cms, signerInfo, null);
             }
+            if (PostQuantumSupport.MissingAlgorithm(SignerSignatureAlgorithm(contents)) is { } missing)
+            {
+                result._reasons.Add(NotCheckableReason("The signature", missing));
+                notCheckable = true;
+                return (cms, signerInfo, null);
+            }
             try
             {
                 // The message digest over the covered bytes and the signature with the signer's key.
@@ -711,6 +721,12 @@ namespace PdfSharp.Pdf.Signatures
             catch (CryptographicException ex)
             {
                 result._reasons.Add($"The signature does not verify over the covered bytes: {ex.Message}");
+                return (cms, signerInfo, null);
+            }
+            catch (PlatformNotSupportedException ex)
+            {
+                result._reasons.Add($"The signature cannot be checked on this platform: {ex.Message}");
+                notCheckable = true;
                 return (cms, signerInfo, null);
             }
             return (cms, signerInfo, SignatureTimeStamp(signerInfo, result));
@@ -726,6 +742,11 @@ namespace PdfSharp.Pdf.Signatures
 #if NET8_0_OR_GREATER
             try
             {
+                if (TokenAlgorithmMissing(attribute.Values[0].RawData) is { } missing)
+                {
+                    result._reasons.Add(NotCheckableReason("The signature time-stamp", missing));
+                    return null;
+                }
                 if (!Rfc3161TimestampToken.TryDecode(attribute.Values[0].RawData, out var token, out _))
                 {
                     result._reasons.Add("The signature time-stamp is not an RFC 3161 token.");
@@ -744,6 +765,11 @@ namespace PdfSharp.Pdf.Signatures
                 result._reasons.Add($"The signature time-stamp cannot be read: {ex.Message}");
                 return null;
             }
+            catch (PlatformNotSupportedException ex)
+            {
+                result._reasons.Add($"The signature time-stamp cannot be checked on this platform: {ex.Message}");
+                return null;
+            }
 #else
             result._reasons.Add("Time-stamps are checked on .NET 8 or later only.");
             return null;
@@ -751,11 +777,18 @@ namespace PdfSharp.Pdf.Signatures
         }
 
         static (DateTimeOffset, X509Certificate2, string, List<X509Certificate2>)? CheckDocumentTimeStamp(byte[] contents, byte[] covered,
-            PdfSignatureVerification result)
+            PdfSignatureVerification result, out bool notCheckable)
         {
+            notCheckable = false;
 #if NET8_0_OR_GREATER
             try
             {
+                if (TokenAlgorithmMissing(contents) is { } missing)
+                {
+                    result._reasons.Add(NotCheckableReason("The document time-stamp", missing));
+                    notCheckable = true;
+                    return null;
+                }
                 if (!Rfc3161TimestampToken.TryDecode(contents, out var token, out _))
                 {
                     result._reasons.Add("The document time-stamp is not an RFC 3161 token.");
@@ -776,11 +809,53 @@ namespace PdfSharp.Pdf.Signatures
                 result._reasons.Add($"The document time-stamp cannot be read: {ex.Message}");
                 return null;
             }
+            catch (PlatformNotSupportedException ex)
+            {
+                result._reasons.Add($"The document time-stamp cannot be checked on this platform: {ex.Message}");
+                notCheckable = true;
+                return null;
+            }
 #else
             result._reasons.Add("Document time-stamps are checked on .NET 8 or later only.");
             return null;
 #endif
         }
+
+        // "ML-DSA" or "SLH-DSA" when an RFC 3161 token is signed with one this platform cannot check; .NET then fails in
+        // Rfc3161TimestampToken.TryDecode already.
+        static string? TokenAlgorithmMissing(byte[] token) => PostQuantumSupport.MissingAlgorithm(SignerSignatureAlgorithm(token));
+
+        // The signatureAlgorithm OID of the first SignerInfo of a CMS SignedData (RFC 5652 5.1, 5.3), read from its bytes
+        // (SignerInfo.SignatureAlgorithm is not in netstandard2.0); null when the bytes are not one.
+        static string? SignerSignatureAlgorithm(byte[] contentInfo)
+        {
+            try
+            {
+                var outer = new AsnReader(contentInfo, AsnEncodingRules.BER, new AsnReaderOptions { SkipSetSortOrderVerification = true }).ReadSequence();
+                outer.ReadObjectIdentifier();
+                var signedData = outer.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true)).ReadSequence();
+                signedData.ReadInteger();                                       // version
+                signedData.ReadSetOf();                                         // digestAlgorithms
+                signedData.ReadSequence();                                      // encapContentInfo
+                while (signedData.HasData && signedData.PeekTag().TagClass == TagClass.ContextSpecific)
+                    signedData.ReadEncodedValue();                              // certificates [0], crls [1]
+                var signerInfo = signedData.ReadSetOf().ReadSequence();
+                signerInfo.ReadInteger();                                       // version
+                signerInfo.ReadEncodedValue();                                  // sid
+                signerInfo.ReadSequence();                                      // digestAlgorithm
+                if (signerInfo.PeekTag().HasSameClassAndValue(new Asn1Tag(TagClass.ContextSpecific, 0)))
+                    signerInfo.ReadEncodedValue();                              // signedAttrs
+                return signerInfo.ReadSequence().ReadObjectIdentifier();
+            }
+            catch (AsnContentException)
+            {
+                return null;
+            }
+        }
+
+        static string NotCheckableReason(string what, string algorithm)
+            => $"{what} is made with {algorithm}, which .NET does not check on this platform (it needs .NET 10 with OpenSSL 3.5 or later, "
+               + (algorithm == "ML-DSA" ? "or Windows with ML-DSA in CNG)." : "on Linux).");
 
         enum CertificateBinding { Absent, Matches, Mismatch, Unreadable }
 
@@ -915,7 +990,7 @@ namespace PdfSharp.Pdf.Signatures
             {
                 var outer = new AsnReader(certificate.RawData, AsnEncodingRules.DER).ReadSequence();
                 var tbs = outer.ReadEncodedValue().ToArray();
-                var algorithm = outer.ReadSequence().ReadObjectIdentifier();
+                var algorithm = ReadSignatureAlgorithm(outer);
                 var signature = outer.ReadBitString(out _);
                 return certificate.IssuerName.RawData.AsSpan().SequenceEqual(issuer.SubjectName.RawData)
                        && VerifySignature(issuer, algorithm, tbs, signature);
@@ -1644,46 +1719,152 @@ namespace PdfSharp.Pdf.Signatures
             return hash.GetHashAndReset();
         }
 
-        // The signature algorithms VerifySignature checks: RSA with PKCS #1 v1.5 or ECDSA, with SHA-1 to SHA-512.
-        static (HashAlgorithmName Hash, bool Ecdsa) SignatureAlgorithm(string algorithmOid) => algorithmOid switch
+        enum SignatureScheme { None, RsaPkcs1, RsaPss, Ecdsa, MLDsa, SlhDsa }
+
+        // A signature algorithm VerifySignature knows, from an AlgorithmIdentifier: the scheme, the hash for RSA and
+        // ECDSA, and the OID, which for ML-DSA and SLH-DSA names the parameter set. None: one it does not check.
+        readonly struct SignatureAlgorithm(SignatureScheme scheme, HashAlgorithmName hash, string oid)
         {
-            "1.2.840.113549.1.1.5" => (HashAlgorithmName.SHA1, false),
-            "1.2.840.113549.1.1.11" => (HashAlgorithmName.SHA256, false),
-            "1.2.840.113549.1.1.12" => (HashAlgorithmName.SHA384, false),
-            "1.2.840.113549.1.1.13" => (HashAlgorithmName.SHA512, false),
-            "1.2.840.10045.4.1" => (HashAlgorithmName.SHA1, true),
-            "1.2.840.10045.4.3.2" => (HashAlgorithmName.SHA256, true),
-            "1.2.840.10045.4.3.3" => (HashAlgorithmName.SHA384, true),
-            "1.2.840.10045.4.3.4" => (HashAlgorithmName.SHA512, true),
-            _ => (default(HashAlgorithmName), false),
+            public SignatureScheme Scheme { get; } = scheme;
+            public HashAlgorithmName Hash { get; } = hash;
+            public string Oid { get; } = oid;
+        }
+
+        // The AlgorithmIdentifier the reader is at, read past.
+        // - RSA with PKCS #1 v1.5 and ECDSA, with SHA-1 to SHA-512 (their parameters are not read).
+        // - RSASSA-PSS (RFC 4055) as .NET verifies it: SHA-1 to SHA-512, MGF1 with the same hash, a salt as long as the
+        //   hash, trailer field 1. Other parameters are signatures FreePDF cannot check, not broken ones.
+        // - ML-DSA-44, -65 and -87 (RFC 9881) and the twelve SLH-DSA parameter sets, in pure mode: without parameters.
+        static SignatureAlgorithm ReadSignatureAlgorithm(AsnReader reader)
+        {
+            var identifier = reader.ReadSequence();
+            var oid = identifier.ReadObjectIdentifier();
+            switch (oid)
+            {
+                case "1.2.840.113549.1.1.5": return new(SignatureScheme.RsaPkcs1, HashAlgorithmName.SHA1, oid);
+                case "1.2.840.113549.1.1.11": return new(SignatureScheme.RsaPkcs1, HashAlgorithmName.SHA256, oid);
+                case "1.2.840.113549.1.1.12": return new(SignatureScheme.RsaPkcs1, HashAlgorithmName.SHA384, oid);
+                case "1.2.840.113549.1.1.13": return new(SignatureScheme.RsaPkcs1, HashAlgorithmName.SHA512, oid);
+                case "1.2.840.10045.4.1": return new(SignatureScheme.Ecdsa, HashAlgorithmName.SHA1, oid);
+                case "1.2.840.10045.4.3.2": return new(SignatureScheme.Ecdsa, HashAlgorithmName.SHA256, oid);
+                case "1.2.840.10045.4.3.3": return new(SignatureScheme.Ecdsa, HashAlgorithmName.SHA384, oid);
+                case "1.2.840.10045.4.3.4": return new(SignatureScheme.Ecdsa, HashAlgorithmName.SHA512, oid);
+                case "1.2.840.113549.1.1.10": return Pss(identifier, oid);
+            }
+            // Pure ML-DSA and SLH-DSA; the pre-hash forms (HashML-DSA, HashSLH-DSA) are not used in X.509 and are None.
+            if (identifier.HasData)
+                return default;
+            if (PostQuantumSupport.IsMLDsa(oid))
+                return new(SignatureScheme.MLDsa, default, oid);
+            if (PostQuantumSupport.IsSlhDsa(oid))
+                return new(SignatureScheme.SlhDsa, default, oid);
+            return default;
+        }
+
+        // RSASSA-PSS-params (RFC 4055 3.1): hashAlgorithm [0] (SHA-1), maskGenAlgorithm [1] (MGF1 with SHA-1),
+        // saltLength [2] (20), trailerField [3] (1); a signature's AlgorithmIdentifier must carry them.
+        static SignatureAlgorithm Pss(AsnReader identifier, string oid)
+        {
+            try
+            {
+                if (!identifier.HasData)
+                    return default;
+                var parameters = identifier.ReadSequence();
+                string hashOid = "1.3.14.3.2.26";
+                string maskHashOid = hashOid;
+                int saltLength = 20;
+                int trailer = 1;
+                var hashTag = new Asn1Tag(TagClass.ContextSpecific, 0, true);
+                var maskTag = new Asn1Tag(TagClass.ContextSpecific, 1, true);
+                var saltTag = new Asn1Tag(TagClass.ContextSpecific, 2, true);
+                var trailerTag = new Asn1Tag(TagClass.ContextSpecific, 3, true);
+                if (parameters.HasData && parameters.PeekTag() == hashTag)
+                    hashOid = parameters.ReadSequence(hashTag).ReadSequence().ReadObjectIdentifier();
+                if (parameters.HasData && parameters.PeekTag() == maskTag)
+                {
+                    var mask = parameters.ReadSequence(maskTag).ReadSequence();
+                    if (mask.ReadObjectIdentifier() != "1.2.840.113549.1.1.8")
+                        return default;
+                    maskHashOid = mask.ReadSequence().ReadObjectIdentifier();
+                }
+                if (parameters.HasData && parameters.PeekTag() == saltTag
+                    && !parameters.ReadSequence(saltTag).TryReadInt32(out saltLength))
+                {
+                    return default;
+                }
+                if (parameters.HasData && parameters.PeekTag() == trailerTag
+                    && !parameters.ReadSequence(trailerTag).TryReadInt32(out trailer))
+                {
+                    return default;
+                }
+                if (parameters.HasData || maskHashOid != hashOid || trailer != 1 || HashFromOid(hashOid) is not { } hash
+                    || saltLength != HashLength(hash))
+                {
+                    return default;
+                }
+                return new(SignatureScheme.RsaPss, hash, oid);
+            }
+            catch (AsnContentException)
+            {
+                return default;
+            }
+        }
+
+        static int HashLength(HashAlgorithmName hash)
+        {
+            if (hash == HashAlgorithmName.SHA1)
+                return 20;
+            if (hash == HashAlgorithmName.SHA256)
+                return 32;
+            return hash == HashAlgorithmName.SHA384 ? 48 : 64;
+        }
+
+        // False: a signature FreePDF cannot check here, which may be genuine: an algorithm or parameters it does not
+        // verify, or ML-DSA or SLH-DSA where .NET does not have them (see PostQuantumSupport).
+        static bool IsVerifiable(SignatureAlgorithm algorithm) => algorithm.Scheme switch
+        {
+            SignatureScheme.None => false,
+            SignatureScheme.MLDsa => PostQuantumSupport.HasMLDsa,
+            SignatureScheme.SlhDsa => PostQuantumSupport.HasSlhDsa,
+            _ => true,
         };
 
-        // False: a signature in an algorithm VerifySignature cannot check (RSASSA-PSS among them), which may be genuine.
-        static bool IsVerifiable(string algorithmOid) => SignatureAlgorithm(algorithmOid).Hash != default;
-
-        // A signature of a certificate, a CRL or an OCSP response: RSA with PKCS #1 v1.5 or ECDSA, with SHA-1 to SHA-512.
-        internal static bool VerifySignature(X509Certificate2 signer, string algorithmOid, byte[] data, byte[] signature)
+        // A signature of a certificate, a CRL or an OCSP response (see ReadSignatureAlgorithm).
+        static bool VerifySignature(X509Certificate2 signer, SignatureAlgorithm algorithm, byte[] data, byte[] signature)
         {
-            var (hash, ecdsa) = SignatureAlgorithm(algorithmOid);
-            if (hash == default)
+            if (!IsVerifiable(algorithm))
                 return false;
             try
             {
-                if (!ecdsa)
+                switch (algorithm.Scheme)
                 {
-                    using var rsa = signer.GetRSAPublicKey();
-                    return rsa != null && rsa.VerifyData(data, signature, hash, RSASignaturePadding.Pkcs1);
-                }
-                using var key = signer.GetECDsaPublicKey();
-                if (key == null)
-                    return false;
+                    case SignatureScheme.RsaPkcs1:
+                    case SignatureScheme.RsaPss:
+                    {
+                        using var rsa = signer.GetRSAPublicKey();
+                        return rsa != null && rsa.VerifyData(data, signature, algorithm.Hash,
+                            algorithm.Scheme == SignatureScheme.RsaPss ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1);
+                    }
+                    case SignatureScheme.Ecdsa:
+                    {
+                        using var key = signer.GetECDsaPublicKey();
+                        if (key == null)
+                            return false;
 #if NET5_0_OR_GREATER
-                return key.VerifyData(data, signature, hash, DSASignatureFormat.Rfc3279DerSequence);
+                        return key.VerifyData(data, signature, algorithm.Hash, DSASignatureFormat.Rfc3279DerSequence);
 #else
-                return key.VerifyData(data, DerToP1363(signature, (key.KeySize + 7) / 8), hash);
+                        return key.VerifyData(data, DerToP1363(signature, (key.KeySize + 7) / 8), algorithm.Hash);
 #endif
+                    }
+                    case SignatureScheme.MLDsa:
+                        return PostQuantumSupport.VerifyMLDsa(signer, algorithm.Oid, data, signature);
+                    case SignatureScheme.SlhDsa:
+                        return PostQuantumSupport.VerifySlhDsa(signer, algorithm.Oid, data, signature);
+                    default:
+                        return false;
+                }
             }
-            catch (Exception ex) when (ex is CryptographicException or AsnContentException)
+            catch (Exception ex) when (ex is CryptographicException or AsnContentException or PlatformNotSupportedException)
             {
                 return false;
             }
@@ -1767,7 +1948,7 @@ namespace PdfSharp.Pdf.Signatures
                         return null;
                     var basic = new AsnReader(responseBytes.ReadOctetString(), AsnEncodingRules.DER).ReadSequence();
                     var tbsData = basic.ReadEncodedValue().ToArray();
-                    var algorithm = basic.ReadSequence().ReadObjectIdentifier();
+                    var algorithm = ReadSignatureAlgorithm(basic);
                     var signature = basic.ReadBitString(out _);
                     var certificates = new List<X509Certificate2>();
                     if (basic.HasData && basic.PeekTag().HasSameClassAndValue(new Asn1Tag(TagClass.ContextSpecific, 0)))
@@ -1963,7 +2144,7 @@ namespace PdfSharp.Pdf.Signatures
                 {
                     var list = new AsnReader(der, AsnEncodingRules.DER).ReadSequence();
                     var tbsData = list.ReadEncodedValue().ToArray();
-                    var algorithm = list.ReadSequence().ReadObjectIdentifier();
+                    var algorithm = ReadSignatureAlgorithm(list);
                     var signature = list.ReadBitString(out _);
 
                     var tbs = new AsnReader(tbsData, AsnEncodingRules.DER).ReadSequence();
