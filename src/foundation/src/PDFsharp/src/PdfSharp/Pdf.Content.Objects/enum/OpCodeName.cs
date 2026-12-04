@@ -407,5 +407,11 @@ namespace PdfSharp.Pdf.Content.Objects
         /// Set word and character spacing, move to next line, and show text.
         /// </summary>
         QuoteDouble,  // "
+
+        /// <summary>
+        /// An operator that this library does not know (ISO 32000-1 7.8.2 allows them between BX and EX). It keeps its
+        /// name and operands and is written back unchanged. Last, so that the values before it stay the same.
+        /// </summary>
+        Unknown,
     }
 }

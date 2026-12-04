@@ -36,12 +36,12 @@ namespace PdfSharp.Pdf.Content
         }
 
         /// <summary>
-        /// A parser for text extraction: strings keep their raw bytes, and an operator this parser does not know
-        /// is skipped with its operands (ISO 32000-1 7.8.2 allows them between BX and EX).
+        /// A parser for text extraction: an operator this library does not know is skipped with its operands (ISO
+        /// 32000-1 7.8.2 allows them between BX and EX). Other parsers keep it, as <see cref="OpCodeName.Unknown"/>.
         /// </summary>
         internal CParser(byte[] content, bool extracting)
         {
-            _lexer = new CLexer(content) { Extracting = extracting };
+            _lexer = new CLexer(content);
             _skipUnknownOperators = extracting;
         }
 

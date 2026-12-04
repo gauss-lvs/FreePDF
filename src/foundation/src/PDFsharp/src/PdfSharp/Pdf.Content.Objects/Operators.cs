@@ -71,31 +71,17 @@ namespace PdfSharp.Pdf.Content.Objects
         internal static bool IsKnown(string name) => StringToOpCode.ContainsKey(name);
 
         /// <summary>
-        /// Operators from name.
+        /// Gets a new operator of the given name. A name that this library does not know gives an operator of
+        /// <see cref="OpCodeName.Unknown"/> with that name, which is written back unchanged (ISO 32000-1 7.8.2 allows
+        /// such operators between BX and EX).
         /// </summary>
         /// <param name="name">The name.</param>
         public static COperator OperatorFromName(string name)
         {
-#if true
             if (StringToOpCode.TryGetValue(name, out var opCode))
-            {
                 return new(opCode);
-            }
-            Debug.Assert(false, "Unknown operator in PDF content stream.");
-            return null!;
-#else
-            COperator? op = null;
-            OpCode? opcode = StringToOpCode[name];  // Use TryGetValue.
-            if (opcode != null)
-            {
-                op = new(opcode);
-            }
-            else
-            {
-                Debug.Assert(false, "Unknown operator in PDF content stream.");
-            }
-            return op;
-#endif
+            return new(new OpCode(name, OpCodeName.Unknown, -1, null, OpCodeFlags.None,
+                "Operator that this library does not know"));
         }
 
         /// <summary>
