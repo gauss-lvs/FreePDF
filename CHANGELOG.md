@@ -1,5 +1,17 @@
 # FreePDF changelog
 
+## Unreleased
+
+- `ContentReader.ReadContent` reads content as text extraction does. A string that starts with FE FF or FF FE keeps
+  its bytes: content strings are character codes (ISO 32000-1 9.4.3). One that started with FE FF was read as UTF-16
+  text, so `CString.Value` held the decoded text and writing the content back changed its bytes; one that started
+  with FF FE threw a `NullReferenceException`. A backslash before 8 or 9 is ignored, as before any character that is
+  not an escape: `(a\8b)` is "a8b", it was "a", a backspace and "b". A number above the double range throws a
+  `ContentReaderException` ("Number out of range."); it was Infinity on .NET and an `OverflowException` on .NET
+  Framework. Inline image data that starts with `I`, such as `I(A`, no longer throws a
+  `NullReferenceException`, and ">>" in a literal string of an inline dictionary is string data; it threw a
+  `ContentReaderException`.
+
 ## 7.20.0
 
 - Behaviour change: a password-protected document is encrypted with AES-256 (encryption version 5, revision 6,
