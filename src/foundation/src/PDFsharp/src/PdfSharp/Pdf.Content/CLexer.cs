@@ -13,7 +13,11 @@ namespace PdfSharp.Pdf.Content
 {
     /// <summary>
     /// Lexical analyzer for PDF content streams. Adobe specifies no grammar, but it seems that it
-    /// is a simple post-fix notation.
+    /// is a simple post-fix notation. An operator is every regular character up to the next white-space or delimiter
+    /// (ISO 32000-1 7.2.2), also one this library does not know. A string byte stays one character (content strings
+    /// are character codes, 9.4.3, also when they start with FE FF or FF FE), octal escapes take only the digits 0 to
+    /// 7, a number that is not finite is a syntax error, ">>" in a literal string of an inline dictionary is string
+    /// data, and inline images use the positions where BI, ID and EI started.
     /// </summary>
     public class CLexer
     {
@@ -45,15 +49,6 @@ namespace PdfSharp.Pdf.Content
             }
             _charIndex = 0;
         }
-
-        /// <summary>
-        /// Text extraction mode: an operator is every regular character up to the next white-space or delimiter
-        /// (ISO 32000-1 7.2.2), so unknown operators can be skipped. In every mode, a string byte stays one character
-        /// (content strings are character codes, 9.4.3, also when they start with FE FF or FF FE), octal escapes take
-        /// only the digits 0 to 7, a number that is not finite is a syntax error, ">>" in a literal string of an
-        /// inline dictionary is string data, and inline images use the positions where BI, ID and EI started.
-        /// </summary>
-        internal bool Extracting { get; set; }
 
         /// <summary>
         /// Reads the next token and returns its type.
@@ -110,7 +105,7 @@ namespace PdfSharp.Pdf.Content
             if (ch == Chars.EOF)
                 return Symbol = CSymbol.Eof;
 
-            if (Extracting && IsRegular(ch))
+            if (IsRegular(ch))
                 return ScanOperator();
 
             ContentReaderDiagnostics.HandleUnexpectedCharacter(ch);
@@ -523,7 +518,7 @@ namespace PdfSharp.Pdf.Content
             _tokenStart = CurrentIndex;
             char ch = _currChar;
             // Scan token.
-            while (Extracting ? IsRegular(ch) : IsOperatorChar(ch))
+            while (IsRegular(ch))
                 ch = AppendAndScanNextChar();
 #if DEBUG
             if (_token.ToString() == "BI")
@@ -837,22 +832,6 @@ namespace PdfSharp.Pdf.Content
                 Chars.FF => true,   // 12 Form feed
                 Chars.CR => true,   // 13 Carriage return
                 Chars.SP => true,   // 32 Space
-                _ => false
-            };
-        }
-
-        /// <summary>
-        /// Indicates whether the specified character is a content operator character.
-        /// </summary>
-        internal static bool IsOperatorChar(char ch)
-        {
-            if (Char.IsLetter(ch))
-                return true;
-            return ch switch
-            {
-                Chars.Asterisk => true,     // *
-                Chars.QuoteSingle => true,  // '
-                Chars.QuoteDouble => true,  // "
                 _ => false
             };
         }

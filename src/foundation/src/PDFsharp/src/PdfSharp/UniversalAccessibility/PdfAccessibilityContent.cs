@@ -110,7 +110,7 @@ namespace PdfSharp.UniversalAccessibility
             COperator? dictionary = null;
             bool allIdsKnown = true;
             // Operators are parsed one at a time, so a long stream is not held as millions of objects.
-            foreach (var op in new CParser(new CLexer(bytes) { Extracting = true }).ReadOperators())
+            foreach (var op in new CParser(bytes).ReadOperators())
             {
                 Tick();
                 if (op.OpCode.OpCodeName == OpCodeName.Dictionary) { dictionary = op; continue; }
