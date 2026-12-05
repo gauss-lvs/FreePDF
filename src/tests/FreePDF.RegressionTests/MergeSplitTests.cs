@@ -245,6 +245,47 @@ public class MergeSplitTests
         Assert.Equal(6, pageObjects);
     }
 
+    // A link to a page that the document already has from the same source (AddPage before InsertRange) leads to that
+    // page, not to a hidden copy of it.
+    [Fact]
+    public void An_inserted_link_leads_to_a_page_added_from_the_same_source_before()
+    {
+        using var source = OpenForImport();
+        using var merged = new PdfDocument();
+
+        merged.AddPage(source.Pages[2]);
+        merged.Pages.InsertRange(1, source, 0, 1);
+        using var reopened = SaveAndReopen(merged);
+
+        var explicitLink = Annotations(reopened, 1, "/Link").First(link => link.Elements["/Dest"] is PdfArray);
+        Assert.Equal(0, TargetPage(reopened, LinkDestination(explicitLink)));
+    }
+
+    // A file attached to an annotation is one object in a document that has the source inserted twice; each insertion
+    // has an annotation of its own that leads to its page.
+    [Fact]
+    public void A_source_inserted_twice_shares_the_files_its_annotations_attach()
+    {
+        var bytes = TestPdf.Create(new[] {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /FileAttachment /Rect [10 10 30 30] /FS 5 0 R /P 3 0 R >>",
+            "<< /Type /Filespec /F (note.txt) /EF << /F 6 0 R >> >>",
+            "<< /Type /EmbeddedFile /Length 5 >>\nstream\nhello\nendstream",
+        });
+        using var source = PdfReader.Open(new MemoryStream(bytes), PdfDocumentOpenMode.Import);
+        using var merged = new PdfDocument();
+
+        merged.Pages.InsertRange(0, source);
+        merged.Pages.InsertRange(1, source);
+        using var reopened = SaveAndReopen(merged);
+
+        for (int index = 0; index < 2; index++)
+            Assert.Same(reopened.Pages[index].Reference, Assert.Single(Annotations(reopened, index, "/FileAttachment")).Elements["/P"]);
+        Assert.Single(reopened.Internals.GetAllObjects().OfType<PdfDictionary>(), dict => dict.Elements.GetName("/Type") == "/EmbeddedFile");
+    }
+
     [Fact]
     public void Inserted_pages_carry_no_hidden_copies_of_each_other()
     {

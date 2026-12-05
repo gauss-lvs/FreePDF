@@ -70,6 +70,11 @@ namespace PdfSharp.Pdf.Advanced
         public PdfReference this[PdfObjectID externalID] => _externalIDs[externalID.ToString()];
 
         /// <summary>
+        /// FreePDF: forgets the copy of an external object, so that the next import copies it again.
+        /// </summary>
+        internal void Remove(PdfObjectID externalID) => _externalIDs.Remove(externalID.ToString());
+
+        /// <summary>
         /// Saves the table's entries, for an import that restores them if it fails.
         /// </summary>
         internal Dictionary<string, PdfReference> CreateSnapshot() => new(_externalIDs);
@@ -88,37 +93,6 @@ namespace PdfSharp.Pdf.Advanced
         /// Maps external object identifiers to cross-reference entries of the importing document
         /// {PdfObjectID -> PdfReference}.
         /// </summary>
-        /// <summary>
-        /// FreePDF: a table for copying the annotations of the pages that an import has just added, for that import
-        /// alone. It maps the objects of this table whose copies are in <paramref name="keep"/> (the pages of the import,
-        /// their resources and content) and the shared resources, which lead to no page. It leaves out the
-        /// annotations, actions and fields that an earlier import of the same document copied: they lead to the pages
-        /// of that import.
-        /// </summary>
-        internal PdfImportedObjectTable ForAnnotations(HashSet<PdfReference> keep)
-        {
-            var table = new PdfImportedObjectTable(Owner, ExternalDocument ?? throw new InvalidOperationException("The imported document was closed."));
-            foreach (var entry in _externalIDs)
-            {
-                if (keep.Contains(entry.Value) || PdfPageImporter.IsSharedResource(entry.Value.Value))
-                    table._externalIDs.Add(entry.Key, entry.Value);
-            }
-            return table;
-        }
-
-        /// <summary>
-        /// FreePDF: takes over the shared resources that a table made by <see cref="ForAnnotations"/> copied, so that a
-        /// later import shares them too.
-        /// </summary>
-        internal void AddSharedResources(PdfImportedObjectTable annotations)
-        {
-            foreach (var entry in annotations._externalIDs)
-            {
-                if (!_externalIDs.ContainsKey(entry.Key) && PdfPageImporter.IsSharedResource(entry.Value.Value))
-                    _externalIDs.Add(entry.Key, entry.Value);
-            }
-        }
-
         readonly Dictionary<string, PdfReference> _externalIDs = [];
     }
 }
