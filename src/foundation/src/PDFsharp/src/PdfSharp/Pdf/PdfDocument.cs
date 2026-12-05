@@ -608,6 +608,12 @@ namespace PdfSharp.Pdf
         /// </summary>
         void PutBackUnusedReads()
         {
+            if (_decodedOnRead != null)
+            {
+                foreach (var content in _decodedOnRead)
+                    content.PutBackEncoding();
+                _decodedOnRead = null;
+            }
             if (_createdOnRead == null)
                 return;
             for (int index = _createdOnRead.Count - 1; index >= 0; index--)
@@ -629,6 +635,13 @@ namespace PdfSharp.Pdf
         }
 
         List<(PdfDictionary Owner, string Key, PdfItem? Before, PdfContainer Created, string AsCreated)>? _createdOnRead;
+
+        /// <summary>
+        /// FreePDF: records a content stream that was decoded to be read, for <see cref="PdfContent.PutBackEncoding"/>.
+        /// </summary>
+        internal void RecordDecodedOnRead(PdfContent content) => (_decodedOnRead ??= []).Add(content);
+
+        List<PdfContent>? _decodedOnRead;
 
         /// <summary>
         /// Dispatches PrepareForSave to the objects that need it.

@@ -137,6 +137,57 @@ public class IncrementalSaveTests
         Assert.Equal(original, result);
     }
 
+    // A page whose content stream has a filter: reading PdfPage.Contents decoded the stream in place and removed its
+    // /Filter, so the save wrote the stream again, decoded. On a certified file the save refused.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Reading_the_content_of_a_page_with_a_filtered_stream_is_no_change(bool array)
+    {
+        var original = FilteredContent(array);
+
+        var result = Save(original, document => _ = document.Pages[0].Contents.Elements.Count);
+
+        if (result.Length > original.Length)
+            Assert.Fail("Reading the content made the save write objects " + string.Join(", ", WrittenObjects(Update(original, result))));
+        Assert.Equal(original, result);
+    }
+
+    static byte[] FilteredContent(bool array = false)
+    {
+        var data = string.Concat(TestPdf.Latin1.GetBytes("0 1 0 rg 20 20 80 60 re f").Select(b => b.ToString("X2"))) + ">";
+        return TestPdf.Create(new[] {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 200] /Contents {(array ? "[4 0 R]" : "4 0 R")} >>",
+            $"<< /Filter /ASCIIHexDecode /Length {data.Length} >>\nstream\n{data}\nendstream",
+        });
+    }
+
+    // The data of a filtered content stream that the caller changed after reading it, as a new array or in place, is
+    // written: only a stream whose data is unchanged gets its encoding back.
+    [Theory]
+    [InlineData(false, "1 0 0 rg 0 0 10 10 re f")]
+    [InlineData(true, "1 1 0 rg 20 20 80 60 re f")]
+    public void A_filtered_content_stream_changed_after_reading_is_written_with_the_change(bool inPlace, string expected)
+    {
+        var original = FilteredContent();
+
+        var result = Save(original, document =>
+        {
+            var content = (PdfDictionary)((PdfSharp.Pdf.Advanced.PdfReference)document.Pages[0].Contents.Elements[0]).Value;
+            if (inPlace)
+                content.Stream!.Value[0] = (byte)'1';
+            else
+                content.Stream!.Value = TestPdf.Latin1.GetBytes(expected);
+        });
+
+        Assert.Equal(new[] { 4 }, WrittenObjects(Update(original, result)).Where(number => number == 4));
+        using var reopened = PdfReader.Open(new MemoryStream(result), PdfDocumentOpenMode.Import);
+        var saved = (PdfDictionary)((PdfSharp.Pdf.Advanced.PdfReference)reopened.Pages[0].Elements["/Contents"]!).Value;
+        Assert.Contains(expected, TestPdf.Latin1.GetString(saved.Stream!.UnfilteredValue));
+    }
+
     [Fact]
     public void Reading_what_a_page_without_anything_lacks_is_no_change()
     {

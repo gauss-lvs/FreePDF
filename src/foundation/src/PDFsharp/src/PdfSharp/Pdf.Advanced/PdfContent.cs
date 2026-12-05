@@ -41,11 +41,54 @@ namespace PdfSharp.Pdf.Advanced
             // A PdfContent dictionary is always unfiltered.
             if (decoded != null && Stream is not null)
             {
+                // FreePDF: what the file had, put back by PutBackEncoding when the stream is saved unchanged.
+                _asRead = new(Stream.Value, Elements[PdfStream.Keys.Filter]!, Elements[PdfStream.Keys.Length], decoded, Hash(decoded));
                 Stream.Value = decoded;
                 Elements.Remove(PdfStream.Keys.Filter);
                 Elements.SetInteger(PdfStream.Keys.Length, Stream.Length);
+                Owner.RecordDecodedOnRead(this);
             }
         }
+
+        /// <summary>
+        /// FreePDF: puts back the encoded data, /Filter and /Length that the stream had in the file, when its decoded
+        /// data is still the array it got when it was read and has the same content. A stream that was only decoded so
+        /// that the page's content could be read is then saved as the file had it: an Append save wrote it again,
+        /// decoded, and a certified file refused the save; a Modify save encoded it again.
+        /// </summary>
+        internal void PutBackEncoding()
+        {
+            if (_asRead is not { } asRead)
+                return;
+            _asRead = null;
+            if (Stream is null || !ReferenceEquals(Stream.Value, asRead.Decoded)
+                || !PdfIncrementalUpdate.Same(Hash(asRead.Decoded), asRead.DecodedHash))
+            {
+                return;
+            }
+            Stream.Value = asRead.Encoded;
+            Elements[PdfStream.Keys.Filter] = asRead.Filter;
+            if (asRead.Length != null)
+                Elements[PdfStream.Keys.Length] = asRead.Length;
+        }
+
+        static byte[] Hash(byte[] data)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            return sha.ComputeHash(data);
+        }
+
+        // A class, not a record: records need IsExternalInit, which .NET Framework 4.7.2 lacks.
+        sealed class AsRead(byte[] encoded, PdfItem filter, PdfItem? length, byte[] decoded, byte[] decodedHash)
+        {
+            public byte[] Encoded { get; } = encoded;
+            public PdfItem Filter { get; } = filter;
+            public PdfItem? Length { get; } = length;
+            public byte[] Decoded { get; } = decoded;
+            public byte[] DecodedHash { get; } = decodedHash;
+        }
+
+        AsRead? _asRead;
 
         /// <summary>
         /// The decoded data of content streams that the document is to keep decoded as PdfContent, for drawing on its
