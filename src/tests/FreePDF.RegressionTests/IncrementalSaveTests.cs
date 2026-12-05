@@ -157,16 +157,27 @@ public class IncrementalSaveTests
 
     static byte[] FilteredContent(bool array = false, string filter = "/ASCIIHexDecode")
     {
-        var data = string.Concat(TestPdf.Latin1.GetBytes(FilteredText).Select(b => b.ToString("X2"))) + ">";
-        return FilteredContent(array, $"/Filter {filter}", data);
+        return FilteredContent(array, $"/Filter {filter}", FilteredHex);
     }
 
-    static byte[] FilteredContent(bool array, string filterEntries, string data) => TestPdf.Create(new[] {
+    static byte[] FilteredContent(bool array, string filterEntries, string data, params string[] more) => TestPdf.Create(new[] {
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 200] /Contents {(array ? "[4 0 R]" : "4 0 R")} >>",
         $"<< {filterEntries} /Length {data.Length} >>\nstream\n{data}\nendstream",
-    });
+    }.Concat(more).ToArray());
+
+    static byte[] SaveModified(byte[] original, Action<PdfDocument> change)
+    {
+        using var document = PdfReader.Open(new MemoryStream(original), PdfDocumentOpenMode.Modify);
+        change(document);
+        using var output = new MemoryStream();
+        document.Save(output);
+        return output.ToArray();
+    }
+
+    static PdfDictionary ReadContent(PdfDocument document)
+        => (PdfDictionary)((PdfSharp.Pdf.Advanced.PdfReference)document.Pages[0].Contents.Elements[0]).Value;
 
     static PdfDictionary ContentStream(PdfDocument document)
         => (PdfDictionary)((PdfSharp.Pdf.Advanced.PdfReference)document.Pages[0].Elements["/Contents"]!).Value;
@@ -176,6 +187,8 @@ public class IncrementalSaveTests
         using var reopened = PdfReader.Open(new MemoryStream(file), PdfDocumentOpenMode.Import);
         return TestPdf.Latin1.GetString(ContentStream(reopened).Stream!.UnfilteredValue);
     }
+
+    static readonly string FilteredHex = string.Concat(TestPdf.Latin1.GetBytes(FilteredText).Select(b => b.ToString("X2"))) + ">";
 
     // The text, PNG Up predictor with 5 columns, zlib, as hexadecimal: the predictor bytes are not content.
     const string PredictedText = "789C63325030543060FA1064C6C0C424B0EEB4C03B260E81776C024C2F9C5C5F9901006F370888>";
@@ -195,6 +208,72 @@ public class IncrementalSaveTests
         });
 
         Assert.Equal(FilteredText, SavedContent(result));
+    }
+
+    // Parameters held in another object, and a filter array the caller kept, changed after reading the content: the
+    // encoding was put back with the changed parameters or filter, so the page's content was the predictor's bytes, or
+    // hexadecimal digits read as Flate data.
+    [Theory]
+    [InlineData("parameters")]
+    [InlineData("kept filter")]
+    [InlineData("indirect filter")]
+    public void A_filter_or_its_parameters_changed_elsewhere_after_reading_the_content_is_not_put_back(string change)
+    {
+        var original = change switch
+        {
+            "parameters" => FilteredContent(false, "/Filter [/ASCIIHexDecode /FlateDecode] /DecodeParms [null 5 0 R]", PredictedText, "<< /Predictor 12 /Columns 5 >>"),
+            "kept filter" => FilteredContent(filter: "[/ASCIIHexDecode]"),
+            _ => FilteredContent(false, "/Filter 5 0 R", FilteredHex, "[/ASCIIHexDecode]"),
+        };
+
+        var result = Save(original, document =>
+        {
+            var filter = change == "kept filter" ? (PdfArray)ContentStream(document).Elements["/Filter"]! : null;
+            Assert.Equal(FilteredText, TestPdf.Latin1.GetString(ReadContent(document).Stream!.Value));
+            var other = change == "kept filter" ? null : (PdfObject)document.Internals.GetObject(new PdfObjectID(5));
+            if (change == "parameters")
+                ((PdfDictionary)other!).Elements.SetInteger("/Predictor", 1);
+            else
+                (filter ?? (PdfArray)other!).Elements[0] = new PdfName("/FlateDecode");
+        });
+
+        Assert.Equal(FilteredText, SavedContent(result));
+    }
+
+    // A crypt filter that the caller resets after reading the content stays reset: reading had already removed /Filter
+    // and /DecodeParms, so the reset found nothing to change and the put-back brought /Crypt back, which leaves the
+    // stream unencrypted in an encrypted file.
+    [Fact]
+    public void A_crypt_filter_reset_after_reading_the_content_is_not_put_back()
+    {
+        var original = FilteredContent(false, "/Filter [/Crypt /ASCIIHexDecode] /DecodeParms [<< /Type /CryptFilterDecodeParms /Name /Identity >> null]", FilteredHex);
+
+        // Modify mode: an Append save of an unencrypted file writes the /Encrypt that reading SecurityHandler creates.
+        var result = SaveModified(original, document => document.SecurityHandler.ResetCryptFilter(ReadContent(document)));
+
+        using var reopened = PdfReader.Open(new MemoryStream(result), PdfDocumentOpenMode.Import);
+        Assert.DoesNotContain("/Crypt", ContentStream(reopened).Elements["/Filter"]?.ToString() ?? "");
+        Assert.Equal(FilteredText, SavedContent(result));
+    }
+
+    // A Flate stream with a predictor whose put-back is refused, saved in Modify mode, which compresses content again:
+    // the stream was compressed without a predictor and kept the predictor's /DecodeParms, so the content was garbage.
+    [Fact]
+    public void A_predicted_content_stream_compressed_again_has_no_predictor_parameters()
+    {
+        const string text = "0 1 0 rg 20 20 80 60 re f 0 0 1 rg 30 30 40 40 re f    ";
+        const string predicted = "789C63325030543060FA1064C6C0C424B0EEB4C03B260E81776C024C2F9C5C5F993131ECDB2DB08B49F043903958FA8C00D35B1681B72C4C026F9C5CDF309931ACDBCD0000702613FD>";
+        var original = FilteredContent(false, "/Filter [/ASCIIHexDecode /FlateDecode] /DecodeParms [null << /Predictor 12 /Columns 5 >>]", predicted);
+
+        var result = SaveModified(original, document =>
+        {
+            document.Options.CompressContentStreams = true;
+            var content = ReadContent(document);
+            Assert.Equal(text, TestPdf.Latin1.GetString(content.Stream!.Value));
+            content.Elements.SetInteger("/FreePDFTest", 1);
+        });
+
+        Assert.Equal(text, SavedContent(result));
     }
 
     // A filter array that the caller took from the stream and used elsewhere after reading the content, and encoded data

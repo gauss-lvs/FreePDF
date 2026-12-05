@@ -3,6 +3,7 @@
 
 using PdfSharp.Drawing.Pdf;
 using PdfSharp.Pdf.Filters;
+using System.Text;
 using PdfSharp.Pdf.IO;
 
 namespace PdfSharp.Pdf.Advanced
@@ -43,26 +44,34 @@ namespace PdfSharp.Pdf.Advanced
             {
                 var encoded = Stream.Value;
                 var filter = Elements[PdfStream.Keys.Filter]!;
+                var parameters = Elements[PdfStream.Keys.DecodeParms];
                 var length = Elements[PdfStream.Keys.Length];
                 Stream.Value = decoded;
                 Elements.Remove(PdfStream.Keys.Filter);
+                // FreePDF: decoded data has no parameters. A predictor's /DecodeParms stayed, so content compressed
+                // again on save was read back through the predictor.
+                Elements.Remove(PdfStream.Keys.DecodeParms);
                 Elements.SetInteger(PdfStream.Keys.Length, Stream.Length);
                 // FreePDF: what the file had, put back by PutBackEncoding when the stream is saved unchanged. Only a
-                // document that can be saved keeps it.
-                if (Owner is { CanModify: true })
+                // document that can be saved keeps it. Not a stream with a crypt filter: a reset of the crypt filter
+                // (ResetCryptFilter, or a save that changes the encryption) finds nothing left to reset, and the
+                // put-back would bring the crypt filter back.
+                if (Owner is { CanModify: true } && Resolved(filter) is { } filters && !filters.Contains("/Crypt ")
+                    && Snapshot(filter, parameters) is { } snapshot)
                 {
-                    _asRead = new(encoded, Hash(encoded), filter, length, decoded, Hash(decoded), Snapshot());
+                    _asRead = new(encoded, Hash(encoded), filter, parameters, length, decoded, Hash(decoded), snapshot);
                     Owner.RecordDecodedOnRead(this);
                 }
             }
         }
 
         /// <summary>
-        /// FreePDF: puts back the encoded data, /Filter and /Length that the stream had in the file, when nothing changed
-        /// since it was read: its decoded data is the same array with the same content, its dictionary is the same, and
-        /// the encoded data and the filter were not changed or used elsewhere. A stream that was only decoded so that the
-        /// page's content could be read is then saved as the file had it: an Append save wrote it again, decoded, and a
-        /// certified file refused the save; a Modify save encoded it again.
+        /// FreePDF: puts back the encoded data, /Filter, /DecodeParms and /Length that the stream had in the file, when
+        /// nothing changed since it was read: its decoded data is the same array with the same content, its encoded data
+        /// has the same content, its dictionary, filter and parameters read the same with every reference followed, and
+        /// the filter and parameters are not used elsewhere. A stream that was only decoded so that the page's content
+        /// could be read is then saved as the file had it: an Append save wrote it again, decoded, and a certified file
+        /// refused the save; a Modify save encoded it again.
         /// </summary>
         internal void PutBackEncoding()
         {
@@ -70,17 +79,21 @@ namespace PdfSharp.Pdf.Advanced
                 return;
             _asRead = null;
             if (Stream is null || !ReferenceEquals(Stream.Value, asRead.Decoded)
+                || UsedElsewhere(asRead.Filter) || UsedElsewhere(asRead.Parameters)
                 || !PdfIncrementalUpdate.Same(Hash(asRead.Decoded), asRead.DecodedHash)
                 || !PdfIncrementalUpdate.Same(Hash(asRead.Encoded), asRead.EncodedHash)
-                || Snapshot() != asRead.Snapshot
-                || asRead.Filter is PdfObject { IsDead: true } or PdfObject { ParentInfo: not null })
+                || Snapshot(asRead.Filter, asRead.Parameters) != asRead.Snapshot)
             {
                 return;
             }
             Stream.Value = asRead.Encoded;
             Elements[PdfStream.Keys.Filter] = asRead.Filter;
+            if (asRead.Parameters != null)
+                Elements[PdfStream.Keys.DecodeParms] = asRead.Parameters;
             if (asRead.Length != null)
                 Elements[PdfStream.Keys.Length] = asRead.Length;
+
+            static bool UsedElsewhere(PdfItem? item) => item is PdfObject { IsDead: true } or PdfObject { ParentInfo: not null };
         }
 
         /// <summary>
@@ -93,14 +106,53 @@ namespace PdfSharp.Pdf.Advanced
             return copy;
         }
 
-        // The dictionary as text, with /DecodeParms resolved: a caller that changes the parameters, sets a filter or
-        // resets a crypt filter changes the meaning of the encoded data.
-        string Snapshot()
+        // The dictionary, the filter and the parameters as text with every reference followed: a caller that changes
+        // any of them, also in an object they refer to, changes the meaning of the encoded data. Null when they are too
+        // large to compare.
+        string? Snapshot(PdfItem filter, PdfItem? parameters)
+            => Resolved(this) is { } dictionary && Resolved(filter) is { } filters && Resolved(parameters) is { } rest
+                ? dictionary + "|" + filters + "|" + rest
+                : null;
+
+        static string? Resolved(PdfItem? item)
         {
-            var text = ToString();
-            if (Elements[PdfStream.Keys.DecodeParms] is PdfReference { Value: { } parameters })
-                text += parameters.ToString();
-            return text;
+            var text = new StringBuilder();
+            var visited = new HashSet<PdfObjectID>();
+            return Append(item, 0) ? text.ToString() : null;
+
+            bool Append(PdfItem? item, int depth)
+            {
+                if (depth > 32 || visited.Count > 256 || text.Length > 65536)
+                    return false;
+                switch (item)
+                {
+                    case PdfReference reference:
+                        text.Append(reference.ObjectID.ToString()).Append(" R ");
+                        return !visited.Add(reference.ObjectID) || Append(reference.Value, depth + 1);
+                    case PdfDictionary dictionary:
+                        text.Append("<< ");
+                        foreach (var key in dictionary.Elements.KeyNames.Select(name => name.Value).OrderBy(key => key, StringComparer.Ordinal))
+                        {
+                            text.Append(key).Append(' ');
+                            if (!Append(dictionary.Elements[key], depth + 1))
+                                return false;
+                        }
+                        text.Append(">> ");
+                        return true;
+                    case PdfArray array:
+                        text.Append("[ ");
+                        foreach (var element in array.Elements)
+                        {
+                            if (!Append(element, depth + 1))
+                                return false;
+                        }
+                        text.Append("] ");
+                        return true;
+                    default:
+                        text.Append(item?.ToString() ?? "null").Append(' ');
+                        return true;
+                }
+            }
         }
 
         static byte[] Hash(byte[] data)
@@ -110,11 +162,13 @@ namespace PdfSharp.Pdf.Advanced
         }
 
         // A class, not a record: records need IsExternalInit, which .NET Framework 4.7.2 lacks.
-        sealed class AsRead(byte[] encoded, byte[] encodedHash, PdfItem filter, PdfItem? length, byte[] decoded, byte[] decodedHash, string snapshot)
+        sealed class AsRead(byte[] encoded, byte[] encodedHash, PdfItem filter, PdfItem? parameters, PdfItem? length,
+            byte[] decoded, byte[] decodedHash, string snapshot)
         {
             public byte[] Encoded { get; } = encoded;
             public byte[] EncodedHash { get; } = encodedHash;
             public PdfItem Filter { get; } = filter;
+            public PdfItem? Parameters { get; } = parameters;
             public PdfItem? Length { get; } = length;
             public byte[] Decoded { get; } = decoded;
             public byte[] DecodedHash { get; } = decodedHash;
