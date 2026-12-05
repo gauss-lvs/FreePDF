@@ -153,15 +153,94 @@ public class IncrementalSaveTests
         Assert.Equal(original, result);
     }
 
-    static byte[] FilteredContent(bool array = false)
+    const string FilteredText = "0 1 0 rg 20 20 80 60 re f";
+
+    static byte[] FilteredContent(bool array = false, string filter = "/ASCIIHexDecode")
     {
-        var data = string.Concat(TestPdf.Latin1.GetBytes("0 1 0 rg 20 20 80 60 re f").Select(b => b.ToString("X2"))) + ">";
-        return TestPdf.Create(new[] {
-            "<< /Type /Catalog /Pages 2 0 R >>",
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 200] /Contents {(array ? "[4 0 R]" : "4 0 R")} >>",
-            $"<< /Filter /ASCIIHexDecode /Length {data.Length} >>\nstream\n{data}\nendstream",
+        var data = string.Concat(TestPdf.Latin1.GetBytes(FilteredText).Select(b => b.ToString("X2"))) + ">";
+        return FilteredContent(array, $"/Filter {filter}", data);
+    }
+
+    static byte[] FilteredContent(bool array, string filterEntries, string data) => TestPdf.Create(new[] {
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 200] /Contents {(array ? "[4 0 R]" : "4 0 R")} >>",
+        $"<< {filterEntries} /Length {data.Length} >>\nstream\n{data}\nendstream",
+    });
+
+    static PdfDictionary ContentStream(PdfDocument document)
+        => (PdfDictionary)((PdfSharp.Pdf.Advanced.PdfReference)document.Pages[0].Elements["/Contents"]!).Value;
+
+    static string SavedContent(byte[] file)
+    {
+        using var reopened = PdfReader.Open(new MemoryStream(file), PdfDocumentOpenMode.Import);
+        return TestPdf.Latin1.GetString(ContentStream(reopened).Stream!.UnfilteredValue);
+    }
+
+    // The text, PNG Up predictor with 5 columns, zlib, as hexadecimal: the predictor bytes are not content.
+    const string PredictedText = "789C63325030543060FA1064C6C0C424B0EEB4C03B260E81776C024C2F9C5C5F9901006F370888>";
+
+    // A caller that changes the dictionary of a filtered content stream after reading it gets the stream written as it
+    // left it: the encoding was put back without the parameters the caller removed, and the content was the predictor's.
+    [Fact]
+    public void A_filtered_content_stream_whose_parameters_changed_after_reading_is_written_as_changed()
+    {
+        var original = FilteredContent(false, "/Filter [/ASCIIHexDecode /FlateDecode] /DecodeParms [null << /Predictor 12 /Columns 5 >>]", PredictedText);
+
+        var result = Save(original, document =>
+        {
+            var content = (PdfDictionary)((PdfSharp.Pdf.Advanced.PdfReference)document.Pages[0].Contents.Elements[0]).Value;
+            Assert.Equal(FilteredText, TestPdf.Latin1.GetString(content.Stream!.Value));
+            content.Elements.Remove("/DecodeParms");
         });
+
+        Assert.Equal(FilteredText, SavedContent(result));
+    }
+
+    // A filter array that the caller took from the stream and used elsewhere after reading the content, and encoded data
+    // that the caller changed after reading the content: the save neither threw nor wrote the changed data.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void What_a_caller_did_with_the_encoding_after_reading_the_content_is_not_put_back(bool encodedData)
+    {
+        var original = FilteredContent(filter: "[/ASCIIHexDecode]");
+
+        var result = Save(original, document =>
+        {
+            var stream = ContentStream(document);
+            var filter = (PdfArray)stream.Elements["/Filter"]!;
+            var encoded = stream.Stream!.Value;
+            _ = document.Pages[0].Contents.Elements.Count;
+            if (encodedData)
+            {
+                encoded[1] = (byte)'1';
+            }
+            else
+            {
+                var holder = new PdfDictionary(document);
+                holder.Elements["/Filter"] = filter;
+                document.Catalog.Elements["/FreePDFTest"] = holder;
+            }
+        });
+
+        Assert.Equal(FilteredText, SavedContent(result));
+    }
+
+    // Content read from a document that cannot be saved (opened for import), and a copy of content read from one that
+    // can, keep no encoded data to put back: a merge kept the encoded data of every source page it read.
+    [Theory]
+    [InlineData(PdfDocumentOpenMode.Import)]
+    [InlineData(PdfDocumentOpenMode.Modify)]
+    public void Content_that_is_never_saved_as_read_keeps_nothing_to_put_back(PdfDocumentOpenMode mode)
+    {
+        using var source = PdfReader.Open(new MemoryStream(FilteredContent()), mode);
+        var content = (PdfSharp.Pdf.Advanced.PdfContent)((PdfSharp.Pdf.Advanced.PdfReference)source.Pages[0].Contents.Elements[0]).Value;
+
+        var kept = mode == PdfDocumentOpenMode.Import ? content : content.Clone();
+
+        var asRead = typeof(PdfSharp.Pdf.Advanced.PdfContent).GetField("_asRead", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        Assert.Null(asRead.GetValue(kept));
     }
 
     // The data of a filtered content stream that the caller changed after reading it, as a new array or in place, is

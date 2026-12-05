@@ -11,8 +11,8 @@
   Modify save wrote empty entries. `PdfAnnotation.Contents` no longer creates an empty `/Contents` when it is read. A
   content array of one stream that was read from a file is written as an array; it was written as the stream's
   reference, so reading `PdfPage.Contents` made the save write the page. A content stream with a filter that
-  `PdfPage.Contents` decoded is saved with its encoded data and `/Filter` as the file had them while its data is
-  unchanged; it was saved decoded, so an Append save wrote it again and a certified file refused the save.
+  `PdfPage.Contents` decoded is saved with its encoded data and `/Filter` as the file had them while its data and
+  its dictionary are unchanged; it was saved decoded, so an Append save wrote it again and a certified file refused the save.
 - A link read from a file keeps its border. Every save added `/BS << /W 0 >>` and `/Border [0 0 0]` to each link
   that had none of them, which hid the border that the file's `/Border` or the default gave it. A link that this
   library creates still gets them.

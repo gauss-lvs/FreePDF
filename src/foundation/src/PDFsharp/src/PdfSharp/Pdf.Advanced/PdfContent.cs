@@ -41,20 +41,28 @@ namespace PdfSharp.Pdf.Advanced
             // A PdfContent dictionary is always unfiltered.
             if (decoded != null && Stream is not null)
             {
-                // FreePDF: what the file had, put back by PutBackEncoding when the stream is saved unchanged.
-                _asRead = new(Stream.Value, Elements[PdfStream.Keys.Filter]!, Elements[PdfStream.Keys.Length], decoded, Hash(decoded));
+                var encoded = Stream.Value;
+                var filter = Elements[PdfStream.Keys.Filter]!;
+                var length = Elements[PdfStream.Keys.Length];
                 Stream.Value = decoded;
                 Elements.Remove(PdfStream.Keys.Filter);
                 Elements.SetInteger(PdfStream.Keys.Length, Stream.Length);
-                Owner.RecordDecodedOnRead(this);
+                // FreePDF: what the file had, put back by PutBackEncoding when the stream is saved unchanged. Only a
+                // document that can be saved keeps it.
+                if (Owner is { CanModify: true })
+                {
+                    _asRead = new(encoded, Hash(encoded), filter, length, decoded, Hash(decoded), Snapshot());
+                    Owner.RecordDecodedOnRead(this);
+                }
             }
         }
 
         /// <summary>
-        /// FreePDF: puts back the encoded data, /Filter and /Length that the stream had in the file, when its decoded
-        /// data is still the array it got when it was read and has the same content. A stream that was only decoded so
-        /// that the page's content could be read is then saved as the file had it: an Append save wrote it again,
-        /// decoded, and a certified file refused the save; a Modify save encoded it again.
+        /// FreePDF: puts back the encoded data, /Filter and /Length that the stream had in the file, when nothing changed
+        /// since it was read: its decoded data is the same array with the same content, its dictionary is the same, and
+        /// the encoded data and the filter were not changed or used elsewhere. A stream that was only decoded so that the
+        /// page's content could be read is then saved as the file had it: an Append save wrote it again, decoded, and a
+        /// certified file refused the save; a Modify save encoded it again.
         /// </summary>
         internal void PutBackEncoding()
         {
@@ -62,7 +70,10 @@ namespace PdfSharp.Pdf.Advanced
                 return;
             _asRead = null;
             if (Stream is null || !ReferenceEquals(Stream.Value, asRead.Decoded)
-                || !PdfIncrementalUpdate.Same(Hash(asRead.Decoded), asRead.DecodedHash))
+                || !PdfIncrementalUpdate.Same(Hash(asRead.Decoded), asRead.DecodedHash)
+                || !PdfIncrementalUpdate.Same(Hash(asRead.Encoded), asRead.EncodedHash)
+                || Snapshot() != asRead.Snapshot
+                || asRead.Filter is PdfObject { IsDead: true } or PdfObject { ParentInfo: not null })
             {
                 return;
             }
@@ -72,6 +83,26 @@ namespace PdfSharp.Pdf.Advanced
                 Elements[PdfStream.Keys.Length] = asRead.Length;
         }
 
+        /// <summary>
+        /// FreePDF: a copy of the content is not the stream that was read, so it has nothing to put back.
+        /// </summary>
+        protected override object Copy()
+        {
+            var copy = (PdfContent)base.Copy();
+            copy._asRead = null;
+            return copy;
+        }
+
+        // The dictionary as text, with /DecodeParms resolved: a caller that changes the parameters, sets a filter or
+        // resets a crypt filter changes the meaning of the encoded data.
+        string Snapshot()
+        {
+            var text = ToString();
+            if (Elements[PdfStream.Keys.DecodeParms] is PdfReference { Value: { } parameters })
+                text += parameters.ToString();
+            return text;
+        }
+
         static byte[] Hash(byte[] data)
         {
             using var sha = System.Security.Cryptography.SHA256.Create();
@@ -79,13 +110,15 @@ namespace PdfSharp.Pdf.Advanced
         }
 
         // A class, not a record: records need IsExternalInit, which .NET Framework 4.7.2 lacks.
-        sealed class AsRead(byte[] encoded, PdfItem filter, PdfItem? length, byte[] decoded, byte[] decodedHash)
+        sealed class AsRead(byte[] encoded, byte[] encodedHash, PdfItem filter, PdfItem? length, byte[] decoded, byte[] decodedHash, string snapshot)
         {
             public byte[] Encoded { get; } = encoded;
+            public byte[] EncodedHash { get; } = encodedHash;
             public PdfItem Filter { get; } = filter;
             public PdfItem? Length { get; } = length;
             public byte[] Decoded { get; } = decoded;
             public byte[] DecodedHash { get; } = decodedHash;
+            public string Snapshot { get; } = snapshot;
         }
 
         AsRead? _asRead;
