@@ -149,6 +149,27 @@ public class CertificationSigningTests
     public void An_invalid_level_is_refused()
         => Assert.Throws<ArgumentOutOfRangeException>(() => Certify(FormBytes(), (PdfCertificationLevel)4));
 
+    // Reading a certified file's bookmarks, viewer preferences and signature field is no change: the getters created
+    // /Outlines, /ViewerPreferences and the field's /Kids, so the save refused ("permit no changes") or, after an
+    // approval signature, wrote an update that left the signature Indeterminate.
+    [Fact]
+    public void Reading_a_certified_file_changes_nothing()
+    {
+        var certified = Certify(FormBytes(), PdfCertificationLevel.NoChanges);
+        using var document = PdfReader.Open(new MemoryStream(certified), PdfDocumentOpenMode.Append);
+
+        _ = document.Outlines.Count;
+        _ = document.ViewerPreferences.HideToolbar;
+        foreach (var field in document.AcroForm.Fields)
+            _ = field.Kids.Count;
+        for (int index = 0; index < document.Pages[0].Annotations.Count; index++)
+            _ = document.Pages[0].Annotations[index].Contents;
+        using var output = new MemoryStream();
+        document.Save(output);
+
+        Assert.Equal(certified, output.ToArray());
+    }
+
     static readonly X509Certificate2 Certificate = CreateCertificate();
 
     static X509Certificate2 CreateCertificate()

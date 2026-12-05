@@ -329,7 +329,7 @@ namespace PdfSharp.Pdf.Forms
         /// <summary>
         /// Gets the collection of fields within this field.
         /// </summary>
-        public PdfFormFields Kids => Elements.GetRequiredArray<PdfFormFields>(Keys.Kids, VCF.Create);
+        public PdfFormFields Kids => GetForReading(Keys.Kids, () => Elements.GetRequiredArray<PdfFormFields>(Keys.Kids, VCF.Create));
 
         /// <summary>
         /// Gets a value of a field entry, considering inheritance.

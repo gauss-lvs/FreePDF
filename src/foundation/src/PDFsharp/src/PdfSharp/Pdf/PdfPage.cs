@@ -689,7 +689,7 @@ namespace PdfSharp.Pdf
             get
             {
                 // Get or create annotations array.
-                var annots = Elements.GetRequiredArray<PdfAnnotations>(Keys.Annots, VCF.Create);
+                var annots = GetForReading(Keys.Annots, () => Elements.GetRequiredArray<PdfAnnotations>(Keys.Annots, VCF.Create));
                 annots.Page = this;
                 return annots;
                 //if (_annotations == null)

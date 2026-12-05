@@ -121,6 +121,73 @@ public class IncrementalSaveTests
         }
     }
 
+    // Reading what a file may not have is no change either: the bookmarks, the viewer preferences, the form and each
+    // field's kids, a page's annotations and an annotation's text. Each getter created the entry it read (an empty
+    // /Outlines, /ViewerPreferences, /AcroForm, /Kids, /Annots or /Contents), so the save wrote the objects that
+    // hold them; on a signed file the update then changed the catalog or the signature field.
+    [Theory]
+    [MemberData(nameof(Fixtures))]
+    public void Reading_what_a_file_may_not_have_is_no_change(string name)
+    {
+        var original = ReadFixtures.Get(name);
+        var result = Save(original, ReadEverything);
+
+        if (result.Length > original.Length)
+            Assert.Fail("Reading the file made the save write objects " + string.Join(", ", WrittenObjects(Update(original, result))) + ":\n" + Update(original, result));
+        Assert.Equal(original, result);
+    }
+
+    [Fact]
+    public void Reading_what_a_page_without_anything_lacks_is_no_change()
+    {
+        var original = Classic();
+        Assert.Equal(original, Save(original, ReadEverything));
+    }
+
+    // A link read from a file keeps its border when it is saved again. Writing any link added /BS << /W 0 >> and
+    // /Border [0 0 0] when they were missing, which hides a border that /Border gives (the border style dictionary
+    // overrides it) or that the default draws, so every Modify save changed how the file's links look. A link that
+    // FreePDF creates still gets no border.
+    [Theory]
+    [InlineData("/Border [0 0 2] /C [1 0 0]", null, "[0 0 2]")]
+    [InlineData("", null, null)]
+    [InlineData("/BS << /W 3 >>", "3", null)]
+    public void A_link_read_from_a_file_keeps_its_border(string border, string? width, string? borderArray)
+    {
+        var original = TestPdf.Create(new[] {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 200] /Annots [4 0 R] >>",
+            $"<< /Type /Annot /Subtype /Link /Rect [10 10 100 30] {border} /A << /S /URI /URI (https://example.com/) >> >>",
+        });
+        using var document = PdfReader.Open(new MemoryStream(original), PdfDocumentOpenMode.Modify);
+        document.Pages[0].AddWebLink(new PdfRectangle(new XRect(10, 50, 90, 20)), "https://example.org/");
+        using var output = new MemoryStream();
+        document.Save(output);
+
+        using var saved = PdfReader.Open(new MemoryStream(output.ToArray()), PdfDocumentOpenMode.Import);
+        var annots = saved.Pages[0].Elements.GetArray("/Annots")!;
+        var read = annots.Elements.GetDictionary(0)!;
+        Assert.Equal(width, read.Elements.GetDictionary("/BS")?.Elements["/W"]?.ToString());
+        Assert.Equal(borderArray, read.Elements["/Border"]?.ToString());
+        var created = annots.Elements.GetDictionary(1)!;
+        Assert.Equal("0", created.Elements.GetDictionary("/BS")!.Elements["/W"]!.ToString());
+        Assert.Equal("[0 0 0]", created.Elements["/Border"]!.ToString());
+    }
+
+    static void ReadEverything(PdfDocument document)
+    {
+        _ = document.Outlines.Count;
+        _ = document.ViewerPreferences.HideToolbar;
+        foreach (var field in document.AcroForm.Fields)
+            _ = field.Kids.Count;
+        foreach (var page in document.Pages)
+        {
+            for (int index = 0; index < page.Annotations.Count; index++)
+                _ = page.Annotations[index].Contents;
+        }
+    }
+
     [Fact]
     public void Reading_the_document_information_is_no_change()
     {
@@ -379,6 +446,34 @@ public class IncrementalSaveTests
         var field = Regex.Match(update, @"(?s)(?:^|\n)5 0 obj\n(.*?)endobj").Groups[1].Value;
         Assert.Contains("(Ada)", field);
         Assert.DoesNotMatch(@"/M\s*\(", field);
+    }
+
+    // A file whose widget names the outline root as its appearance: the form gives that object another type, so the
+    // save's own read of the outline treated /Outlines as missing and put a new, empty outline root in its place. The
+    // bookmarks were gone after signing, in Append and in Modify mode.
+    [Theory]
+    [InlineData(PdfDocumentOpenMode.Append)]
+    [InlineData(PdfDocumentOpenMode.Modify)]
+    public async Task Signing_keeps_an_outline_root_that_a_widget_also_names(PdfDocumentOpenMode mode)
+    {
+        var original = TestPdf.Create(new[] {
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R /AcroForm << /Fields [6 0 R] >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 200] /Annots [6 0 R] >>",
+            "<< /Type /Outlines /First 5 0 R /Last 5 0 R /Count 1 >>",
+            "<< /Title (Chapter) /Parent 4 0 R /Dest [3 0 R /Fit] >>",
+            "<< /FT /Tx /T (name) /Type /Annot /Subtype /Widget /Rect [10 10 90 30] /P 3 0 R /AP 4 0 R >>",
+        });
+        using var rsa = RSA.Create(2048);
+        using var certificate = Certificate(rsa, "CN=FreePDF outline signer");
+
+        var signed = await SignAsync(original, mode, certificate);
+
+        using var reopened = PdfReader.Open(new MemoryStream(signed), PdfDocumentOpenMode.Import);
+        // Read through the reference: the form gives the object another type on opening again.
+        var outlines = (PdfDictionary)reopened.Catalog.Elements.GetReference("/Outlines")!.Value;
+        var first = (PdfDictionary)((PdfSharp.Pdf.Advanced.PdfReference)outlines.Elements["/First"]!).Value;
+        Assert.Equal("Chapter", first.Elements.GetString("/Title"));
     }
 
     [Fact]

@@ -1,5 +1,19 @@
 # FreePDF changelog
 
+## Unreleased
+
+- Reading a document does not change it. `PdfDocument.Outlines`, `PdfDocument.ViewerPreferences`,
+  `PdfDocument.AcroForm`, `PdfForm.Fields`, `PdfFormField.Kids` and `PdfPage.Annotations` create the entry when the
+  file has none, so that it can be read. A save no longer writes such an entry while it is still as it was created.
+  An Append save wrote new objects: on a file with an approval signature the signature became Indeterminate, and on a
+  certified file the save refused. A Modify save wrote empty entries. `PdfAnnotation.Contents` no longer creates an
+  empty `/Contents` when it is read.
+- A link read from a file keeps its border. Every save added `/BS << /W 0 >>` and `/Border [0 0 0]` to each link
+  that had none of them, which hid the border that the file's `/Border` or the default gave it. A link that this
+  library creates still gets them.
+- Signing or saving a file whose `/Outlines` names an object that a widget also names as its appearance keeps the
+  bookmarks. The save put a new, empty outline root in place of `/Outlines`.
+
 ## 7.21.0
 
 - A file encrypted with crypt filters (encryption V4 or V5) whose stream gives its `/Filter` or `/DecodeParms` as a

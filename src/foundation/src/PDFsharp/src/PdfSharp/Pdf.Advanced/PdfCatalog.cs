@@ -100,13 +100,18 @@ namespace PdfSharp.Pdf.Advanced
         /// Implementation of PdfDocument.ViewerPreferences.
         /// </summary>
         internal PdfViewerPreferences ViewerPreferences
-            => Elements.GetRequiredDictionary<PdfViewerPreferences>(Keys.ViewerPreferences, VCF.CreateIndirect);
-
-        internal bool HasOutline
-            => Elements.GetDictionary(Keys.Outlines, VCF.NoTransform) != null;
+            => GetForReading(Keys.ViewerPreferences,
+                () => Elements.GetRequiredDictionary<PdfViewerPreferences>(Keys.ViewerPreferences, VCF.CreateIndirect));
 
         internal PdfOutline Outline
-            => Elements.GetRequiredDictionary<PdfOutline>(Keys.Outlines, VCF.CreateIndirect);
+            => GetForReading(Keys.Outlines, () => Elements.GetRequiredDictionary<PdfOutline>(Keys.Outlines, VCF.CreateIndirect));
+
+        /// <summary>
+        /// FreePDF: the outline as the document has it, for saving: null when there is none, and when /Outlines names an
+        /// object that already has another type (a crafted file can name the outline root as a widget's appearance too).
+        /// Saving leaves such an entry as it is; it put a new, empty outline root in its place, so the bookmarks were lost.
+        /// </summary>
+        PdfOutline? ExistingOutline => Elements.GetDictionary<PdfOutline>(Keys.Outlines);
 
         /// <summary>
         /// Implementation of PdfDocument.Outlines.
@@ -115,8 +120,7 @@ namespace PdfSharp.Pdf.Advanced
         {
             get
             {
-                var outline = Elements.GetRequiredDictionary<PdfOutline>(Keys.Outlines, VCF.CreateIndirect);
-                return outline.Outlines;
+                return Outline.Outlines;
             }
         }
 
@@ -210,7 +214,7 @@ namespace PdfSharp.Pdf.Advanced
         /// </summary>
         [Obsolete("Use GetAcroForm or GetOrCreateAcroForm.")]
         public PdfForm AcroForm
-            => Elements.GetRequiredDictionary<PdfForm>(Keys.AcroForm, VCF.CreateIndirect);
+            => GetForReading(Keys.AcroForm, () => Elements.GetRequiredDictionary<PdfForm>(Keys.AcroForm, VCF.CreateIndirect));
 
         /// <summary>
         /// Gets the acro form dictionary of this document.
@@ -272,7 +276,7 @@ namespace PdfSharp.Pdf.Advanced
             }
 
             // Create outline objects.
-            if (HasOutline && Outline is { Outlines.Count: > 0 } outline)
+            if (ExistingOutline is { Outlines.Count: > 0 } outline)
             {
                 if (DefaultsPageMode)
                     PageMode = PdfPageMode.UseOutlines;
@@ -288,7 +292,7 @@ namespace PdfSharp.Pdf.Advanced
         {
             var state = Document.State;
             //if (_outline != null && _outline.Outlines.Count > 0)
-            if (HasOutline && Outline is { Outlines.Count: > 0 } && DefaultsPageMode)
+            if (ExistingOutline is { Outlines.Count: > 0 } && DefaultsPageMode)
                 PageMode = PdfPageMode.UseOutlines;
             base.WriteObject(writer);
         }
