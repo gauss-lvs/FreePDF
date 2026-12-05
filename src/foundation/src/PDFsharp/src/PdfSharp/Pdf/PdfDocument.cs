@@ -473,13 +473,11 @@ namespace PdfSharp.Pdf
             {
                 if (effectiveSecurityHandler.Reference == null)
                 {
-                    // FreePDF: a file can give its encryption dictionary directly in the trailer, as MuPDF writes it.
-                    // The save writes it as an object of its own, and threw because it was still the trailer's
-                    // direct value. A cross-reference stream's direct value is not in the trailer made from it.
-                    if (ReferenceEquals(Trailer.Elements[PdfTrailer.Keys.Encrypt], effectiveSecurityHandler))
-                        Trailer.Elements.Remove(PdfTrailer.Keys.Encrypt);
-                    else if (effectiveSecurityHandler.ParentInfo != null)
-                        effectiveSecurityHandler.SetStructureParentNull();
+                    // FreePDF: a file can give its encryption dictionary directly in the trailer or cross-reference
+                    // stream, as MuPDF writes it. The save writes it as an object of its own, and threw because it was
+                    // still that dictionary's direct value.
+                    if (effectiveSecurityHandler.ParentInfo is { IsDictionary: true } parent)
+                        parent.OwningDictionary.Elements.Remove(parent.Key);
                     IrefTable.Add(effectiveSecurityHandler);
                 }
                 else
