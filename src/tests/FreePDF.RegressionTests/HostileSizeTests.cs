@@ -802,36 +802,47 @@ public class HostileSizeTests
         Assert.Equal(count, xObjects.Elements.Count);
     }
 
-    // A list box whose options are all selected, with an optional /I array, in a widget of the given size and font.
-    static byte[] ListBoxFile(int count, bool indices, string da = "/Helv 10 Tf 0 g", string rect = "[20 20 160 100]")
+    // A list box whose options are all selected (or none), with an optional /I array, in a widget of the given size and
+    // font.
+    static byte[] ListBoxFile(int count, bool indices, string da = "/Helv 10 Tf 0 g", string rect = "[20 20 160 100]", bool all = true)
     {
         var options = string.Join(" ", Enumerable.Range(0, count).Select(n => $"(o{n})"));
-        var selected = indices ? $"/I [{string.Join(" ", Enumerable.Range(0, count))}]" : "";
+        var selected = (all ? $"/V [{options}] " : "") + (indices ? $"/I [{string.Join(" ", Enumerable.Range(0, count))}]" : "");
         return TestPdf.Create(new[]
         {
             $"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DA ({da}) /DR << /Font << /Helv 5 0 R >> >> >> >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>",
-            $"<< /FT /Ch /Ff 2097152 /T (list) /Opt [{options}] /V [{options}] {selected} /Type /Annot /Subtype /Widget /Rect {rect} /P 3 0 R >>",
+            $"<< /FT /Ch /Ff 2097152 /T (list) /Opt [{options}] {selected} /Type /Annot /Subtype /Widget /Rect {rect} /P 3 0 R >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
         });
     }
 
     // A list box with 240,000 options that are all selected, in a widget tall enough and a font small enough to draw
     // every one of them (the limit on appearance text allows about 250,000): drawing each option looked it up in the
-    // list of selected indices, so flattening took 4 s on .NET 10, and 24 s for 200,000 options on .NET Framework. The
-    // time now grows with the number of options.
+    // list of selected indices, so flattening took 4 s on .NET 10, and 24 s for 200,000 options on .NET Framework,
+    // where the same list box with no option selected takes well under 1 s. The time now grows with the number of
+    // options: it is measured against that list box, so that a slower machine does not decide the result.
     [Fact]
     public void Flattening_a_list_box_takes_time_in_proportion_to_the_options_it_draws()
     {
         const int count = 240_000;
+        TimeSpan Flatten(PdfDocument list)
+        {
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            list.Flatten();
+            return started.Elapsed;
+        }
+        using var none = PdfReader.Open(new MemoryStream(ListBoxFile(count, indices: false, "/Helv 0.02 Tf 0 g", "[0 0 200 14400]", all: false)),
+            PdfDocumentOpenMode.Modify);
         using var document = PdfReader.Open(new MemoryStream(ListBoxFile(count, indices: false, "/Helv 0.02 Tf 0 g", "[0 0 200 14400]")),
             PdfDocumentOpenMode.Modify);
 
-        var started = System.Diagnostics.Stopwatch.StartNew();
-        document.Flatten();
+        var withoutSelection = Flatten(none);
+        var withSelection = Flatten(document);
 
-        Assert.True(started.Elapsed < TimeSpan.FromSeconds(3), $"took {started.Elapsed}");
+        Assert.True(withSelection < TimeSpan.FromTicks(withoutSelection.Ticks * 3) + TimeSpan.FromSeconds(0.5),
+            $"took {withSelection}, with no option selected {withoutSelection}");
         var drawn = TestPdf.Latin1.GetString(document.Pages[0].Elements.GetDictionary("/Resources")!.Elements.GetDictionary("/XObject")!
             .Elements.GetDictionary("/FreePDFField0")!.Stream!.UnfilteredValue);
         Assert.Equal(count, System.Text.RegularExpressions.Regex.Matches(drawn, @"\(o\d+\) Tj").Count);
