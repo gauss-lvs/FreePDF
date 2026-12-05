@@ -621,3 +621,11 @@ with original test files and static reviews by OpenAI Codex, and measured on the
 to open a form was also measured on the PDFsharp 6.2.4 and 7.0.0-preview-1 packages from nuget.org. Poppler 25.03.0 and
 MuPDF 1.25.1 rendered original files to show what a viewer draws, and pyHanko 0.38.2 signed files of the validation
 corpus through its documented API; their source was not read. No other PDF library's code was read.
+
+## Signature checker in smaller files (2026-12-05)
+
+`Pdf.Signatures/PdfSignatureVerifier.cs` is split into partial-class files (`PdfSignatureVerifier.ByteRange.cs`,
+`.Cms.cs`, `.Certificates.cs`, `.Revocation.cs`, `.LaterChanges.cs`, `.Document.cs`, `.Hashes.cs`, `.Ocsp.cs` and
+`.Crl.cs`), and `Pdf.IO/PdfModificationPermissions.cs` gives its document snapshot and field lock to
+`PdfModificationPermissions.Snapshot.cs` and `PdfModificationPermissions.FieldLock.cs`. The code is moved unchanged and
+keeps the provenance given above for these files: it is FreePDF's own code. No source was added.
