@@ -93,4 +93,27 @@ public class DirectEncryptionDictionaryTests
 
         Assert.Contains(" re", Content(reopened));
     }
+
+    // A save that keeps the file's encryption writes the handler as an object of its own. The dictionary was still the
+    // trailer's direct value, so the save threw ("already used as a direct one").
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_file_saved_with_its_own_encryption_stays_readable(bool aes256)
+    {
+        var bytes = DirectlyEncrypted(aes256, "user");
+
+        using var saved = new MemoryStream();
+        using (var editing = PdfReader.Open(new MemoryStream(bytes), "owner", PdfDocumentOpenMode.Modify,
+                   new PdfReaderOptions { DoNotResetEncryption = true }))
+        {
+            editing.Info.Title = "Saved again";
+            editing.Save(saved);
+        }
+
+        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(saved.ToArray()), PdfDocumentOpenMode.Import));
+        using var reopened = PdfReader.Open(new MemoryStream(saved.ToArray()), "user", PdfDocumentOpenMode.Import);
+        Assert.Contains(" re", Content(reopened));
+        Assert.Equal("Saved again", reopened.Info.Title);
+    }
 }

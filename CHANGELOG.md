@@ -6,6 +6,9 @@
   file without encryption no longer changes it. The read put an empty `/Encrypt` dictionary in the trailer; an Append
   save wrote it, and the saved file no longer opened ("protected with an encryption not supported"). A document that
   is encrypted on save gets its `/Encrypt` then, as before.
+- A file whose trailer holds the encryption dictionary directly, as MuPDF writes it, can be saved in Modify mode with
+  `PdfReaderOptions.DoNotResetEncryption`. The save threw an `InvalidOperationException` ("already used as a direct
+  one"); it now writes the dictionary as an object of its own and the file keeps its encryption.
 
 ## 7.21.0
 
