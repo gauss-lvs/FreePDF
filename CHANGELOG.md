@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- A file encrypted with crypt filters (encryption V4 or V5) whose stream gives its `/Filter` or `/DecodeParms` as a
+  reference to a later object opens. It threw an `InvalidOperationException` ("Indirect reference without value")
+  with every password, while the same file without encryption opened. FreePDF wrote such files itself. The same for
+  a stream whose `/Type` is such a reference; it threw a `NullReferenceException`.
+- A crypt filter (ISO 32000-1 7.6.5) named through a reference, also one inside a `/Filter` array, is used when
+  reading and when writing. A stream that named the Identity crypt filter that way was encrypted with the default
+  filter on saving. Changed result: a stream that FreePDF 7.20 or earlier saved that way names Identity but holds
+  encrypted bytes; it now reads as those bytes, as it does in other readers.
+- `PdfPage.HasAnnotations` is false for a page whose `/Annots` is not an array, as `PdfPage.Annotations` reads such
+  a page. It threw an `InvalidOperationException` for a dictionary, a number or a name. It is also true once an
+  annotation is added to a page that had none; it kept its first answer.
 - `ContentReader.ReadContent` reads content as text extraction does. A string that starts with FE FF or FF FE keeps
   its bytes: content strings are character codes (ISO 32000-1 9.4.3). One that started with FE FF was read as UTF-16
   text, so `CString.Value` held the decoded text and writing the content back changed its bytes; one that started

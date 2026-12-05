@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using PdfSharp.Internal;
 using PdfSharp.Logging;
 using PdfSharp.Pdf.Advanced;
+using PdfSharp.Pdf.Security;
 
 namespace PdfSharp.Pdf.IO
 {
@@ -905,6 +906,9 @@ namespace PdfSharp.Pdf.IO
         // Set on the document's parser while it reads an indirect /Length.
         bool _readingStreamLength;
 
+        // On the document's parser while it reads all remaining objects: the streams whose decryption waits until then.
+        List<PdfDictionary>? _deferredDecryption;
+
         // On an object stream's parser: the objects read from it, and the bytes they spanned. On the document's parser:
         // the same for the objects, trailers and cross-reference streams read from the file.
         HashSet<PdfObjectID>? _spannedObjects;
@@ -1186,8 +1190,20 @@ namespace PdfSharp.Pdf.IO
                         ChargeFileSpan(_lexer.TokenStart - pdfReference.Position);
 
                     // Decrypt file level object.
-                    if (!withoutDecrypting)
-                        _document.EffectiveSecurityHandler?.DecryptObject(pdfObject);
+                    if (!withoutDecrypting && _document.EffectiveSecurityHandler is { } securityHandler)
+                    {
+                        // A stream whose crypt filter depends on an object not read yet is decrypted once every object
+                        // is read. Object streams are decrypted now: their objects are read from them.
+                        if (_documentParser._deferredDecryption is { } deferred
+                            && pdfObject is PdfDictionary { Stream: not null } stream
+                            && stream.Elements[PdfObjectStream.Keys.Type] is not PdfName { Value: "/ObjStm" }
+                            && securityHandler.DecryptionNeedsObjectsNotRead(stream))
+                        {
+                            deferred.Add(stream);
+                        }
+                        else
+                            securityHandler.DecryptObject(pdfObject);
+                    }
                 }
 
                 // Set maximum object number.
@@ -1297,22 +1313,35 @@ namespace PdfSharp.Pdf.IO
         /// </summary>
         internal void ReadAllIndirectObjects()
         {
-            var pdfReferences = _document.IrefTable.AllReferences;
-            foreach (var pdfReference in pdfReferences)
+            // A stream may name its filters through references to objects later in the file (ISO 32000-1 7.3.10), and
+            // decryption must know whether one of them is a crypt filter (7.6.5). Such streams are decrypted at the end.
+            var deferred = _deferredDecryption = [];
+            try
             {
-                if (pdfReference.Value == null!)
+                var pdfReferences = _document.IrefTable.AllReferences;
+                foreach (var pdfReference in pdfReferences)
                 {
-                    var pdfObject = ReadIndirectObject(pdfReference, null);
+                    if (pdfReference.Value == null!)
+                    {
+                        var pdfObject = ReadIndirectObject(pdfReference, null);
 
-                    Debug.Assert(pdfObject.Reference == pdfReference);
-                    pdfObject.Reference = pdfReference;
-                    Debug.Assert(pdfObject.Reference.Value != null, "Something went wrong.");
-                }
-                else
-                {
-                    Debug.Assert(_document.IrefTable.Contains(pdfReference.ObjectID));
+                        Debug.Assert(pdfObject.Reference == pdfReference);
+                        pdfObject.Reference = pdfReference;
+                        Debug.Assert(pdfObject.Reference.Value != null, "Something went wrong.");
+                    }
+                    else
+                    {
+                        Debug.Assert(_document.IrefTable.Contains(pdfReference.ObjectID));
+                    }
                 }
             }
+            finally
+            {
+                _deferredDecryption = null;
+            }
+
+            foreach (var stream in deferred)
+                _document.EffectiveSecurityHandler?.DecryptObject(stream);
         }
 
         List<PdfObjectID> LoadObjectStreamIDs()
