@@ -277,6 +277,18 @@ namespace PdfSharp.Pdf.IO
                     "incremental update cannot extend. Open it with PdfDocumentOpenMode.Modify to save it as a new file.");
             }
 
+            // FreePDF: object numbers stop at 8,388,607 (ISO 32000-1 Annex C). A file that declares numbers up to there
+            // has none left for the update's new objects, or for its cross-reference stream, which is an object of its
+            // own. The update was written with larger numbers and a /Size that the next update refused.
+            int needed = Math.Max(Math.Max(_size - 1, document.IrefTable.MaxObjectNumber), written.Count == 0 ? 0 : written.Max(iref => iref.ObjectNumber));
+            if (_crossReferenceStream)
+                needed++;
+            if (needed > PdfObjectID.MaxObjectNumber)
+            {
+                throw new NotSupportedException(Invariant($"This update needs object number {needed}, and the largest a PDF file can have is ") +
+                    Invariant($"{PdfObjectID.MaxObjectNumber}. Open the document with PdfDocumentOpenMode.Modify to save it as a new file."));
+            }
+
             // A change the signatures do not permit is refused before anything is written.
             Permissions?.Check(document, _original, written, Password);
 

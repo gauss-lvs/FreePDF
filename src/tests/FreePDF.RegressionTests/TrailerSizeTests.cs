@@ -2,6 +2,7 @@
 // to be of type 'PdfInteger'", or "Indirect reference without value") instead of reading the file. /Size only tells
 // an Append save which object numbers the file declares, free ones included, so Import and Modify read such a file and
 // Append refuses it. Original fixtures; MIT, see LICENSE.
+using System.Text;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
 using Xunit;
@@ -20,6 +21,110 @@ public class TrailerSizeTests
         }));
         Assert.Contains("/Size 4 ", file);
         return TestPdf.Latin1.GetBytes(file.Replace("/Size 4 ", $"/Size {size} "));
+    }
+
+    // Objects 1 to 4 (4 is the document information, which an update changes in place), with the trailer's /Size
+    // replaced. Without /Info an update adds one, a new object.
+    static byte[] WithInformation(int size)
+    {
+        var file = TestPdf.Latin1.GetString(TestPdf.Create(new[] {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+            "<< /Producer (Test) >>",
+        }, _ => "/Info 4 0 R"));
+        Assert.Contains("/Size 5 ", file);
+        return TestPdf.Latin1.GetBytes(file.Replace("/Size 5 ", $"/Size {size} "));
+    }
+
+    // Objects 1 to 4 as above and the cross-reference stream 5, which declares /Size.
+    static byte[] WithCrossReferenceStream(int size)
+    {
+        var pdf = new MemoryStream();
+        var offsets = new List<long>();
+        void Write(string text) { var bytes = Encoding.ASCII.GetBytes(text); pdf.Write(bytes, 0, bytes.Length); }
+        Write("%PDF-1.7\n");
+        foreach (var body in new[] {
+                     "<< /Type /Catalog /Pages 2 0 R >>",
+                     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+                     "<< /Producer (Test) >>" })
+        {
+            offsets.Add(pdf.Position);
+            Write($"{offsets.Count} 0 obj\n{body}\nendobj\n");
+        }
+        var start = pdf.Position;
+        offsets.Add(start);
+        var data = offsets.SelectMany(offset => new[] { (byte)1, (byte)(offset >> 24), (byte)(offset >> 16), (byte)(offset >> 8), (byte)offset, (byte)0, (byte)0 }).ToArray();
+        Write($"5 0 obj\n<< /Type /XRef /Size {size} /W [1 4 2] /Index [1 5] /Root 1 0 R /Info 4 0 R /Length {data.Length} >>\nstream\n");
+        pdf.Write(data, 0, data.Length);
+        Write($"\nendstream\nendobj\nstartxref\n{start}\n%%EOF\n");
+        return pdf.ToArray();
+    }
+
+    // The largest object number is 8,388,607 (ISO 32000-1 Annex C), so /Size 8388608 declares every number.
+    const int NoNumberLeft = 8_388_608;
+
+    static void SaveAppended(byte[] original, Action<PdfDocument> change)
+    {
+        using var document = PdfReader.Open(new MemoryStream(original), PdfDocumentOpenMode.Append);
+        change(document);
+        document.Save(new MemoryStream());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_update_that_needs_a_new_object_number_where_none_is_left_is_refused(bool crossReferenceStream)
+    {
+        var original = crossReferenceStream ? WithCrossReferenceStream(NoNumberLeft) : WithInformation(NoNumberLeft);
+
+        var exception = Assert.Throws<NotSupportedException>(() => SaveAppended(original, document => document.AddPage()));
+
+        Assert.Contains("8388607", exception.Message.Replace(",", ""));
+    }
+
+    // A cross-reference stream is an object of its own, so an update of such a file needs a number even when it only
+    // changes objects the file has. A cross-reference table does not.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_update_that_only_changes_objects_needs_a_number_only_for_its_cross_reference_stream(bool crossReferenceStream)
+    {
+        var original = crossReferenceStream ? WithCrossReferenceStream(NoNumberLeft) : WithInformation(NoNumberLeft);
+        void Change(PdfDocument document) => document.Pages[0].Elements.SetInteger("/Rotate", 90);
+
+        if (crossReferenceStream)
+        {
+            Assert.Throws<NotSupportedException>(() => SaveAppended(original, Change));
+            return;
+        }
+        byte[] saved;
+        using (var document = PdfReader.Open(new MemoryStream(original), PdfDocumentOpenMode.Append))
+        {
+            Change(document);
+            using var output = new MemoryStream();
+            document.Save(output);
+            saved = output.ToArray();
+        }
+        using var reopened = PdfReader.Open(new MemoryStream(saved), PdfDocumentOpenMode.Append);
+        Assert.Equal(90, reopened.Pages[0].Elements.GetInteger("/Rotate"));
+    }
+
+    [Fact]
+    public void A_cross_reference_stream_file_with_numbers_left_is_updated()
+    {
+        byte[] saved;
+        using (var document = PdfReader.Open(new MemoryStream(WithCrossReferenceStream(6)), PdfDocumentOpenMode.Append))
+        {
+            document.AddPage();
+            using var output = new MemoryStream();
+            document.Save(output);
+            saved = output.ToArray();
+        }
+
+        using var reopened = PdfReader.Open(new MemoryStream(saved), PdfDocumentOpenMode.Append);
+        Assert.Equal(2, reopened.PageCount);
     }
 
     public static TheoryData<string> InvalidSizes => new() { "99999999999", "-1", "4.5", "/Four", "99 0 R", "2147483647" };

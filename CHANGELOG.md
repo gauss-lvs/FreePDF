@@ -2,11 +2,16 @@
 
 ## Unreleased
 
-- A file whose trailer `/Size` is not a direct integer up to one more than the largest object number (too large, a real
-  number, a name or a reference) opens for import and modification. It threw an `InvalidOperationException`
-  ("expected to be of type 'PdfInteger'", or "Indirect reference without value") in every open mode. An update needs
-  `/Size` to know which object numbers the file declares, so `PdfDocumentOpenMode.Append` refuses such a file with a
-  `PdfReaderException`; a copy saved in Modify mode has a valid `/Size`.
+- A file whose trailer `/Size` is not an integer that fits an int (too large, a real number or a name), or is a
+  reference to a missing object, opens for import and modification. It threw an `InvalidOperationException`
+  ("expected to be of type 'PdfInteger'", or "Indirect reference without value") in every open mode.
+- An update needs `/Size` to know which object numbers the file declares, so `PdfDocumentOpenMode.Append` refuses a
+  file whose `/Size` is not a direct integer up to 8,388,608 with a `PdfReaderException`. A larger integer opened, and
+  the update numbered its new objects past the largest object number (8,388,607), up to an overflow. A copy saved in
+  Modify mode has a valid `/Size`.
+- An update that needs an object number past 8,388,607, for a new object or for its cross-reference stream, is
+  refused with a `NotSupportedException` before anything is written. It was written with such numbers, and the next
+  update refused the file.
 
 ## 7.21.0
 
