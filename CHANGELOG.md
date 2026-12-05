@@ -1,6 +1,6 @@
 # FreePDF changelog
 
-## Unreleased
+## 7.21.0
 
 - A file encrypted with crypt filters (encryption V4 or V5) whose stream gives its `/Filter` or `/DecodeParms` as a
   reference to a later object opens. It threw an `InvalidOperationException` ("Indirect reference without value")

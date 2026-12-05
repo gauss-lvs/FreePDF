@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <FreePDFVersionMajor>7</FreePDFVersionMajor>
-    <FreePDFVersionMinor>20</FreePDFVersionMinor>
+    <FreePDFVersionMinor>21</FreePDFVersionMinor>
     <FreePDFVersionPatch>0</FreePDFVersionPatch>
     <FreePDFVersionLabel></FreePDFVersionLabel>
     <SemVer>$(FreePDFVersionMajor).$(FreePDFVersionMinor).$(FreePDFVersionPatch)</SemVer>
