@@ -1,5 +1,10 @@
 # FreePDF changelog
 
+## Unreleased
+
+- `PdfCatalog.GetNames()` gives the catalog's `/Names` dictionary, or null when there is none. It read `/Metadata`:
+  it gave the XMP metadata stream as a name dictionary, or null for a document that has `/Names` and no metadata.
+
 ## 7.21.0
 
 - A file encrypted with crypt filters (encryption V4 or V5) whose stream gives its `/Filter` or `/DecodeParms` as a

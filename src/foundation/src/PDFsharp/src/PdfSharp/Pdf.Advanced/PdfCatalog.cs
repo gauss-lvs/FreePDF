@@ -163,8 +163,8 @@ namespace PdfSharp.Pdf.Advanced
         /// Gets the /Names dictionary of this document.
         /// Returns null if it does not exist.
         /// </summary>
-        public PdfNameDictionary? GetNames() 
-            => Elements.GetDictionary<PdfNameDictionary>(Keys.Metadata);
+        public PdfNameDictionary? GetNames()
+            => Elements.GetDictionary<PdfNameDictionary>(Keys.Names);
 
         /// <summary>
         /// Gets the /Names dictionary of this document.
