@@ -1,5 +1,11 @@
 # FreePDF changelog
 
+## Unreleased
+
+- A file whose trailer `/Size` is not an integer that fits an int (too large, a real number or a name) opens. It threw
+  an `InvalidOperationException` ("expected to be of type 'PdfInteger'") in every open mode. `/Size` is read as absent;
+  an Append save numbers new objects after the file's own, as the cross-reference table gives them.
+
 ## 7.21.0
 
 - A file encrypted with crypt filters (encryption V4 or V5) whose stream gives its `/Filter` or `/DecodeParms` as a

@@ -384,7 +384,12 @@ namespace PdfSharp.Pdf.IO
                 // The trailer is never encrypted, so a direct dictionary is complete as parsed.
                 var encryptItem = _document.Trailer!.Elements[PdfTrailer.Keys.Encrypt];
                 bool crossReferenceStream = _document.Trailer is PdfCrossReferenceStream;
-                int size = _document.Trailer.Elements.GetInteger(PdfTrailer.Keys.Size);
+                // FreePDF: /Size only tells an Append save which object numbers the file declares, and the
+                // cross-reference table tells that as well. A /Size that is not an integer that fits an int is read as
+                // absent; it threw an InvalidOperationException.
+                int size = _document.Trailer.Elements.GetValue(PdfTrailer.Keys.Size, VCF.NoTransform) is PdfInteger { Value: >= 0 } declared
+                    ? declared.Value
+                    : 0;
                 if (encryptItem is PdfDictionary)
                 {
                     _document.SecurityHandler.PrepareForReading();
