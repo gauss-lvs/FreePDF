@@ -1,5 +1,11 @@
 # FreePDF changelog
 
+## Unreleased
+
+- Flattening a list box takes time in proportion to the options it draws. Each drawn option was looked up in the
+  list of selected options, so a list box with 200,000 options, all selected and all drawn, took 24 s on .NET
+  Framework and 4 s on .NET 10. It takes under 1 s now.
+
 ## 7.21.0
 
 - A file encrypted with crypt filters (encryption V4 or V5) whose stream gives its `/Filter` or `/DecodeParms` as a
