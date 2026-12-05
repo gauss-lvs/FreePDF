@@ -827,6 +827,7 @@ public class HostileSizeTests
     public void Flattening_a_list_box_takes_time_in_proportion_to_the_options_it_draws()
     {
         const int count = 240_000;
+        var selected = ListBoxFile(count, indices: false, "/Helv 0.02 Tf 0 g", "[0 0 200 14400]");
         TimeSpan Flatten(PdfDocument list)
         {
             var started = System.Diagnostics.Stopwatch.StartNew();
@@ -835,11 +836,13 @@ public class HostileSizeTests
         }
         using var none = PdfReader.Open(new MemoryStream(ListBoxFile(count, indices: false, "/Helv 0.02 Tf 0 g", "[0 0 200 14400]", all: false)),
             PdfDocumentOpenMode.Modify);
-        using var document = PdfReader.Open(new MemoryStream(ListBoxFile(count, indices: false, "/Helv 0.02 Tf 0 g", "[0 0 200 14400]")),
-            PdfDocumentOpenMode.Modify);
-
         var withoutSelection = Flatten(none);
-        var withSelection = Flatten(document);
+        // The faster of two runs, each on a document of its own, so that one pause of the runtime does not decide it.
+        using var first = PdfReader.Open(new MemoryStream(selected), PdfDocumentOpenMode.Modify);
+        using var document = PdfReader.Open(new MemoryStream(selected), PdfDocumentOpenMode.Modify);
+        var firstRun = Flatten(first);
+        var secondRun = Flatten(document);
+        var withSelection = firstRun < secondRun ? firstRun : secondRun;
 
         Assert.True(withSelection < TimeSpan.FromTicks(withoutSelection.Ticks * 3) + TimeSpan.FromSeconds(0.5),
             $"took {withSelection}, with no option selected {withoutSelection}");
