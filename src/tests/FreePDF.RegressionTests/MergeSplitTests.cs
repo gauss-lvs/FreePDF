@@ -198,6 +198,42 @@ public class MergeSplitTests
         Assert.Equal(2, Annotations(reopened, 0, "/Widget").Count);
     }
 
+    // InsertRange copied each page's annotations before the later pages of the range were in the document: a link to
+    // one of them got a hidden copy of that page, outside the page tree, and /P led to a hidden copy of its own page.
+    // A second pass then added a remapped copy of each link with an explicit /Dest, so such a link was there twice.
+    [Fact]
+    public void Inserted_links_are_there_once_and_lead_to_the_inserted_pages()
+    {
+        using var source = OpenForImport();
+        using var merged = new PdfDocument();
+        merged.AddPage();
+
+        merged.Pages.InsertRange(1, source);
+        using var reopened = SaveAndReopen(merged);
+
+        var links = Annotations(reopened, 1, "/Link");
+        Assert.Equal(3, links.Count);
+        Assert.Equal(new[] { 3, 2 }, links.Where(link => link.Elements["/Dest"] is not PdfName)
+            .Select(link => TargetPage(reopened, LinkDestination(link))));
+        Assert.Same(reopened.Pages[1].Reference, links[0].Elements["/P"]);
+        Assert.Equal(2, Annotations(reopened, 1, "/Widget").Count);
+        Assert.Equal("https://example.com/", Assert.Single(Annotations(reopened, 2, "/Link")).Elements.GetDictionary("/A")!.Elements.GetString("/URI"));
+    }
+
+    [Fact]
+    public void Inserted_pages_carry_no_hidden_copies_of_each_other()
+    {
+        using var source = OpenForImport();
+        using var merged = new PdfDocument();
+        merged.AddPage();
+
+        merged.Pages.InsertRange(1, source);
+        using var reopened = SaveAndReopen(merged);
+
+        var pageObjects = reopened.Internals.GetAllObjects().OfType<PdfDictionary>().Count(dict => dict.Elements.GetName("/Type") == "/Page");
+        Assert.Equal(4, pageObjects);
+    }
+
     [Fact]
     public void An_extracted_page_carries_no_hidden_copies_of_the_other_pages()
     {
