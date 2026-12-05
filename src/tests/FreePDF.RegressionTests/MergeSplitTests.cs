@@ -263,6 +263,30 @@ public class MergeSplitTests
 
     // A file attached to an annotation is one object in a document that has the source inserted twice; each insertion
     // has an annotation of its own that leads to its page.
+    // An appearance whose state is named /Type: its /Type is a stream, not the dictionary's type.
+    [Fact]
+    public void A_widget_with_an_appearance_state_named_Type_is_inserted()
+    {
+        var bytes = TestPdf.Create(new[] {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /T (box) /Rect [10 10 30 30] /AS /Off /AP << /N 5 0 R >> /P 3 0 R >>",
+            "<< /Type 6 0 R /Off 7 0 R >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 9 >>\nstream\n0 0 m 1 1\nendstream",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 0 >>\nstream\n\nendstream",
+        });
+        using var source = PdfReader.Open(new MemoryStream(bytes), PdfDocumentOpenMode.Import);
+        using var merged = new PdfDocument();
+
+        merged.Pages.InsertRange(0, source);
+        using var reopened = SaveAndReopen(merged);
+
+        var widget = Assert.Single(Annotations(reopened, 0, "/Widget"));
+        var normal = widget.Elements.GetDictionary("/AP")!.Elements.GetDictionary("/N")!;
+        Assert.Equal(new[] { "/Off", "/Type" }, normal.Elements.Keys.OrderBy(key => key, StringComparer.Ordinal));
+    }
+
     [Fact]
     public void A_source_inserted_twice_shares_the_files_its_annotations_attach()
     {

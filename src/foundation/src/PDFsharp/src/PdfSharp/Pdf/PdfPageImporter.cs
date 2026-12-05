@@ -743,7 +743,7 @@ namespace PdfSharp.Pdf
         /// Gets a name entry, or null if the entry is missing or not a name: copied files can be damaged, and a
         /// /Subtype that is a number must not stop the import.
         /// </summary>
-        static string? NameOf(PdfDictionary dict, string key) => Resolve(dict.Elements[key]) switch
+        internal static string? NameOf(PdfDictionary dict, string key) => Resolve(dict.Elements[key]) switch
         {
             PdfName name => name.Value,
             PdfNameObject nameObject => nameObject.Value,

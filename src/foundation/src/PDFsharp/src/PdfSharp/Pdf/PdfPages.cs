@@ -441,9 +441,10 @@ namespace PdfSharp.Pdf
             }
             return found;
 
+            // An appearance state may be named /Type, so /Type is read as a name only when it is one.
             static bool Shared(PdfObject value)
                 => value is PdfDictionary dict
-                   && (dict.Elements.GetName("/Type") is "/Page" or "/Pages" or "/Filespec" or "/EmbeddedFile" or "/OCG" or "/OCMD" or "/Metadata"
+                   && (PdfPageImporter.NameOf(dict, "/Type") is "/Page" or "/Pages" or "/Filespec" or "/EmbeddedFile" or "/OCG" or "/OCMD" or "/Metadata"
                        || dict.Elements.ContainsKey("/EF"))
                    || PdfPageImporter.IsSharedResource(value);
         }
