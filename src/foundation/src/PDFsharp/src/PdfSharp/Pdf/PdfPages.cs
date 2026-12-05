@@ -254,8 +254,17 @@ namespace PdfSharp.Pdf
             // inserted page. Copied with each page, a reference to a later page got a hidden copy of that page outside
             // the page tree, and /P one of its own page; a second pass then added each link with an explicit /Dest
             // again with the destination remapped, so that such a link was there twice.
-            for (int idx = 0; idx < pageCount; idx++)
-                CloneElement(insertPages[idx], importPages[idx], PdfPage.Keys.Annots, false);
+            // They are copied through a table of this insertion's own: the annotations, actions and fields that an
+            // earlier import of the same document copied lead to the pages of that import, so the links of a document
+            // inserted twice led to the first copy.
+            if (pageCount > 0)
+            {
+                var importedObjectTable = Owner.FormTable.GetImportedObjectTable(document);
+                var annotationTable = importedObjectTable.ForAnnotations(PagesAndTheirContent(insertPages));
+                for (int idx = 0; idx < pageCount; idx++)
+                    CloneElement(insertPages[idx], importPages[idx], PdfPage.Keys.Annots, false, annotationTable);
+                importedObjectTable.AddSharedResources(annotationTable);
+            }
 
             // #PDF-UA: Pages were imported.
             if (Document.UAManager != null)
@@ -397,10 +406,35 @@ namespace PdfSharp.Pdf
             return page;
         }
 
+        // The pages, and the resources and content streams that the pages hold directly, as references.
+        static HashSet<PdfReference> PagesAndTheirContent(PdfPage[] pages)
+        {
+            var references = new HashSet<PdfReference>();
+            foreach (var page in pages)
+            {
+                references.Add(page.RequiredReference);
+                foreach (var key in new[] { PdfPage.Keys.Resources, PdfPage.Keys.Contents })
+                {
+                    var item = page.Elements[key];
+                    if (item is PdfReference reference)
+                    {
+                        references.Add(reference);
+                        item = reference.Value;
+                    }
+                    if (key == PdfPage.Keys.Contents && item is PdfArray streams)
+                    {
+                        foreach (var stream in streams.Elements.OfType<PdfReference>())
+                            references.Add(stream);
+                    }
+                }
+            }
+            return references;
+        }
+
         /// <summary>
         /// Helper function for ImportExternalPage.
         /// </summary>
-        void CloneElement(PdfPage page, PdfPage importPage, string key, bool deepCopy)
+        void CloneElement(PdfPage page, PdfPage importPage, string key, bool deepCopy, PdfImportedObjectTable? table = null)
         {
             Debug.Assert(page != null);
             Debug.Assert(page.Owner == Document);
@@ -417,7 +451,7 @@ namespace PdfSharp.Pdf
             {
                 PdfImportedObjectTable? importedObjectTable = null;
                 if (!deepCopy)
-                    importedObjectTable = Owner.FormTable.GetImportedObjectTable(importPage);
+                    importedObjectTable = table ?? Owner.FormTable.GetImportedObjectTable(importPage);
 
                 // TODO #US373 begin
                 //// The item can be indirect. If so, replace it by its value.

@@ -220,6 +220,31 @@ public class MergeSplitTests
         Assert.Equal("https://example.com/", Assert.Single(Annotations(reopened, 2, "/Link")).Elements.GetDictionary("/A")!.Elements.GetString("/URI"));
     }
 
+    // The same source inserted twice: the second insertion reused the annotations of the first, so its links and /P
+    // led to the pages of the first copy.
+    [Fact]
+    public void Each_insertion_of_a_source_has_links_to_its_own_pages()
+    {
+        using var source = OpenForImport();
+        using var merged = new PdfDocument();
+
+        merged.Pages.InsertRange(0, source);
+        merged.Pages.InsertRange(3, source);
+        using var reopened = SaveAndReopen(merged);
+
+        foreach (var first in new[] { 0, 3 })
+        {
+            var links = Annotations(reopened, first, "/Link");
+            Assert.Equal(3, links.Count);
+            Assert.Equal(new[] { first + 2, first + 1 }, links.Where(link => link.Elements["/Dest"] is not PdfName)
+                .Select(link => TargetPage(reopened, LinkDestination(link))));
+            Assert.Same(reopened.Pages[first].Reference, links[0].Elements["/P"]);
+            Assert.All(Annotations(reopened, first + 1, "/Widget"), widget => Assert.Same(reopened.Pages[first + 1].Reference, widget.Elements["/P"]));
+        }
+        var pageObjects = reopened.Internals.GetAllObjects().OfType<PdfDictionary>().Count(dict => dict.Elements.GetName("/Type") == "/Page");
+        Assert.Equal(6, pageObjects);
+    }
+
     [Fact]
     public void Inserted_pages_carry_no_hidden_copies_of_each_other()
     {

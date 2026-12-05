@@ -5,7 +5,8 @@
 - `PdfPages.InsertRange` copies each link once, and a link, a GoTo action or an annotation's `/P` that leads to a
   page of the inserted range leads to the inserted page. A link with an explicit `/Dest` to a page of the range was
   there twice: once leading to the inserted page and once to a hidden copy of the page outside the page tree. The
-  other links and `/P` led to such hidden copies only, and the saved file carried them.
+  other links and `/P` led to such hidden copies only, and the saved file carried them. A document inserted twice
+  gets annotations of its own for each copy; the second copy's links and `/P` led to the pages of the first.
 
 ## 7.21.0
 

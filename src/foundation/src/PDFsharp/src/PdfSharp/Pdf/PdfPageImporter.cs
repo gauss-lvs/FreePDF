@@ -715,7 +715,7 @@ namespace PdfSharp.Pdf
         /// graphics state, a colour space, a pattern, a shading or a function. Nothing in these leads to a page, and
         /// they are not changed after copying.
         /// </summary>
-        static bool IsSharedResource(PdfObject obj)
+        internal static bool IsSharedResource(PdfObject obj)
         {
             if (obj is PdfArray array)
                 return array.Elements.Count > 0 && array.Elements[0] is PdfName family && ColourSpaceFamilies.Contains(family.Value);
