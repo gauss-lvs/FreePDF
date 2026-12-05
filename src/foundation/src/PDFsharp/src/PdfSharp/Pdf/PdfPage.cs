@@ -665,17 +665,21 @@ namespace PdfSharp.Pdf
         #region Annotations
 
         /// <summary>
-        /// Gets the annotations array of this page.
+        /// Gets whether this page has an annotations array. A page whose /Annots is not an array, which the file format
+        /// does not allow, has none, as <see cref="Annotations"/> reads it.
         /// </summary>
         public bool HasAnnotations
         {
             get
             {
-                _hasAnnotations ??= (PdfAnnotations?)Elements.GetValue(Keys.Annots) != null;
-                return _hasAnnotations.Value;
+                // Read without converting the value: a typed read threw for a dictionary. Not cached, so that an
+                // annotation added later counts.
+                var annots = Elements[Keys.Annots];
+                if (annots is PdfReference reference)
+                    annots = reference.Value;
+                return annots is PdfArray;
             }
         }
-        bool? _hasAnnotations;
 
         /// <summary>
         /// Gets the annotations array of this page.
