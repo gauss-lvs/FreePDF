@@ -120,6 +120,7 @@ namespace PdfSharp.Pdf.Advanced
             var visited = new HashSet<PdfObjectID>();
             return Append(item, 0) ? text.ToString() : null;
 
+            // The limits are checked after each part is added, so that one large value cannot pass them.
             bool Append(PdfItem? item, int depth)
             {
                 if (depth > 32 || visited.Count > 256 || text.Length > 65536)
@@ -128,7 +129,7 @@ namespace PdfSharp.Pdf.Advanced
                 {
                     case PdfReference reference:
                         text.Append(reference.ObjectID.ToString()).Append(" R ");
-                        return !visited.Add(reference.ObjectID) || Append(reference.Value, depth + 1);
+                        return (!visited.Add(reference.ObjectID) || Append(reference.Value, depth + 1)) && text.Length <= 65536;
                     case PdfDictionary dictionary:
                         text.Append("<< ");
                         foreach (var key in dictionary.Elements.KeyNames.Select(name => name.Value).OrderBy(key => key, StringComparer.Ordinal))
@@ -138,7 +139,7 @@ namespace PdfSharp.Pdf.Advanced
                                 return false;
                         }
                         text.Append(">> ");
-                        return true;
+                        return text.Length <= 65536;
                     case PdfArray array:
                         text.Append("[ ");
                         foreach (var element in array.Elements)
@@ -147,10 +148,10 @@ namespace PdfSharp.Pdf.Advanced
                                 return false;
                         }
                         text.Append("] ");
-                        return true;
+                        return text.Length <= 65536;
                     default:
                         text.Append(item?.ToString() ?? "null").Append(' ');
-                        return true;
+                        return text.Length <= 65536;
                 }
             }
         }

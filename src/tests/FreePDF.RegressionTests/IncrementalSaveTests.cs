@@ -194,20 +194,39 @@ public class IncrementalSaveTests
     const string PredictedText = "789C63325030543060FA1064C6C0C424B0EEB4C03B260E81776C024C2F9C5C5F9901006F370888>";
 
     // A caller that changes the dictionary of a filtered content stream after reading it gets the stream written as it
-    // left it: the encoding was put back without the parameters the caller removed, and the content was the predictor's.
+    // left it, decoded and with the caller's entry: the encoding is put back only on a stream nobody changed.
     [Fact]
-    public void A_filtered_content_stream_whose_parameters_changed_after_reading_is_written_as_changed()
+    public void A_filtered_content_stream_whose_dictionary_changed_after_reading_is_written_as_changed()
     {
         var original = FilteredContent(false, "/Filter [/ASCIIHexDecode /FlateDecode] /DecodeParms [null << /Predictor 12 /Columns 5 >>]", PredictedText);
 
         var result = Save(original, document =>
         {
-            var content = (PdfDictionary)((PdfSharp.Pdf.Advanced.PdfReference)document.Pages[0].Contents.Elements[0]).Value;
+            var content = ReadContent(document);
             Assert.Equal(FilteredText, TestPdf.Latin1.GetString(content.Stream!.Value));
-            content.Elements.Remove("/DecodeParms");
+            content.Elements.SetInteger("/FreePDFTest", 1);
         });
 
-        Assert.Equal(FilteredText, SavedContent(result));
+        using var reopened = PdfReader.Open(new MemoryStream(result), PdfDocumentOpenMode.Import);
+        var saved = ContentStream(reopened);
+        Assert.Null(saved.Elements["/Filter"]);
+        Assert.Null(saved.Elements["/DecodeParms"]);
+        Assert.Equal(1, saved.Elements.GetInteger("/FreePDFTest"));
+        Assert.Equal(FilteredText, TestPdf.Latin1.GetString(saved.Stream!.Value));
+    }
+
+    // A content stream that leads to a large value keeps nothing to put back: each stream that referred to the same large
+    // string kept its own text of it.
+    [Fact]
+    public void A_content_stream_that_leads_to_a_large_value_keeps_nothing_to_put_back()
+    {
+        var original = FilteredContent(false, "/Filter /ASCIIHexDecode /ZZPrivate 5 0 R", FilteredHex, "(" + new string('a', 70_000) + ")");
+        using var document = PdfReader.Open(new MemoryStream(original), PdfDocumentOpenMode.Modify);
+
+        var content = ReadContent(document);
+
+        var asRead = typeof(PdfSharp.Pdf.Advanced.PdfContent).GetField("_asRead", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        Assert.Null(asRead.GetValue(content));
     }
 
     // Parameters held in another object, and a filter array the caller kept, changed after reading the content: the
