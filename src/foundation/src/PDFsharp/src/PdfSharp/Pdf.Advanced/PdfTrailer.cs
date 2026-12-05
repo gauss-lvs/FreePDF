@@ -161,7 +161,11 @@ namespace PdfSharp.Pdf.Advanced
         /// Gets the standard security handler and creates it, if not existing.
         /// </summary>
         public PdfStandardSecurityHandler SecurityHandler
-            => SecurityHandlerInternal ??= (PdfStandardSecurityHandler?)Elements.GetValue(Keys.Encrypt, VCF.CreateIndirect)!;
+            => SecurityHandlerInternal ??= Elements.GetValue(Keys.Encrypt) as PdfStandardSecurityHandler
+                // FreePDF: a document without encryption gets a handler that is not in the trailer yet; a save that
+                // encrypts adds it. Reading it put an empty /Encrypt in the trailer, which an Append save wrote, and the
+                // saved file no longer opened.
+                ?? new PdfStandardSecurityHandler(Document);
 
         /// <summary>
         /// Gets the standard security handler, if existing and encryption is active.
