@@ -179,12 +179,18 @@ public class IncrementalSaveTests
     {
         _ = document.Outlines.Count;
         _ = document.ViewerPreferences.HideToolbar;
+        _ = document.Catalog.Names.Elements.Count;
+#pragma warning disable CS0618 // The obsolete getter is read too.
+        _ = document.Catalog.Destinations.Elements.Count;
+#pragma warning restore CS0618
         foreach (var field in document.AcroForm.Fields)
             _ = field.Kids.Count;
         foreach (var page in document.Pages)
         {
             for (int index = 0; index < page.Annotations.Count; index++)
                 _ = page.Annotations[index].Contents;
+            _ = page.Contents.Elements.Count;
+            _ = page.Resources.Elements.Count;
         }
     }
 
@@ -474,6 +480,33 @@ public class IncrementalSaveTests
         var outlines = (PdfDictionary)reopened.Catalog.Elements.GetReference("/Outlines")!.Value;
         var first = (PdfDictionary)((PdfSharp.Pdf.Advanced.PdfReference)outlines.Elements["/First"]!).Value;
         Assert.Equal("Chapter", first.Elements.GetString("/Title"));
+    }
+
+    // A read replaces an entry of another type (here /ViewerPreferences as an array). When the caller then puts that
+    // array into another dictionary, or also reads it there as the page's annotations, it is in use: the save put it
+    // back and threw "A direct object can only be added once" or "Is Dead".
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_entry_that_a_read_replaced_is_not_put_back_once_it_is_used_elsewhere(bool readAgain)
+    {
+        var original = TestPdf.Create(new[] {
+            "<< /Type /Catalog /Pages 2 0 R /ViewerPreferences [] >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        });
+
+        var saved = Save(original, document =>
+        {
+            var replaced = (PdfArray)document.Catalog.Elements["/ViewerPreferences"]!;
+            _ = document.ViewerPreferences.HideToolbar;
+            document.Pages[0].Elements["/Annots"] = replaced;
+            if (readAgain)
+                _ = document.Pages[0].Annotations.Count;
+        });
+
+        using var reopened = PdfReader.Open(new MemoryStream(saved), PdfDocumentOpenMode.Import);
+        Assert.NotNull(reopened.Pages[0].Elements.GetArray("/Annots"));
     }
 
     [Fact]

@@ -593,8 +593,8 @@ namespace PdfSharp.Pdf
         }
 
         /// <summary>
-        /// FreePDF: records an entry that a getter created to be read (an empty /Outlines, /ViewerPreferences,
-        /// /AcroForm, /Fields, /Kids or /Annots), or put in place of an object of another type, with what the entry
+        /// FreePDF: records an entry that a getter created to be read (such as an empty /Outlines, /Annots or /Contents),
+        /// or put in place of an object of another type or of a single content stream, with what the entry
         /// held before.
         /// </summary>
         internal void RecordCreatedOnRead(PdfDictionary owner, string key, PdfItem? before, PdfContainer created)
@@ -615,6 +615,10 @@ namespace PdfSharp.Pdf
                 var (owner, key, before, created, asCreated) = _createdOnRead[index];
                 var now = owner.Elements[key];
                 if (!ReferenceEquals(now is PdfReference reference ? reference.Value : now, created) || created.ToString() != asCreated)
+                    continue;
+                // A direct object that the read replaced and the caller has used since, in another container or read
+                // there as another type, stays where it is; the created entry is saved, as it was before.
+                if (before is PdfObject { IsDead: true } or PdfObject { ParentInfo: not null })
                     continue;
                 if (before == null)
                     owner.Elements.Remove(key);

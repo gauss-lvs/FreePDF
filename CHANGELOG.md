@@ -3,11 +3,14 @@
 ## Unreleased
 
 - Reading a document does not change it. `PdfDocument.Outlines`, `PdfDocument.ViewerPreferences`,
-  `PdfDocument.AcroForm`, `PdfForm.Fields`, `PdfFormField.Kids` and `PdfPage.Annotations` create the entry when the
-  file has none, so that it can be read. A save no longer writes such an entry while it is still as it was created.
-  An Append save wrote new objects: on a file with an approval signature the signature became Indeterminate, and on a
-  certified file the save refused. A Modify save wrote empty entries. `PdfAnnotation.Contents` no longer creates an
-  empty `/Contents` when it is read.
+  `PdfDocument.AcroForm`, `PdfCatalog.Names`, `PdfCatalog.Destinations`, `PdfForm.Fields`, `PdfFormField.Kids`,
+  `PdfPage.Annotations`, `PdfPage.Resources` and `PdfPage.Contents` create the entry when the file has none, so that
+  it can be read; `PdfPage.Contents` also makes an array of a single content stream. A save no longer writes such an
+  entry while it is still as it was created, and puts back what the file had. An Append save wrote new objects: on a
+  file with an approval signature the signature became Indeterminate, and on a certified file the save refused. A
+  Modify save wrote empty entries. `PdfAnnotation.Contents` no longer creates an empty `/Contents` when it is read. A
+  content array of one stream that was read from a file is written as an array; it was written as the stream's
+  reference, so reading `PdfPage.Contents` made the save write the page.
 - A link read from a file keeps its border. Every save added `/BS << /W 0 >>` and `/Border [0 0 0]` to each link
   that had none of them, which hid the border that the file's `/Border` or the default gave it. A link that this
   library creates still gets them.

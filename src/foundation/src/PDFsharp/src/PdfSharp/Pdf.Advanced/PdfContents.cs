@@ -25,6 +25,7 @@ namespace PdfSharp.Pdf.Advanced
         PdfContents(PdfArray array, Dictionary<PdfDictionary, byte[]?> decoded)
             : base(array)
         {
+            _read = true;
             int count = Elements.Count;
             for (int idx = 0; idx < count; idx++)
             {
@@ -179,14 +180,16 @@ namespace PdfSharp.Pdf.Advanced
 
         bool _modified;
 
+        // FreePDF: an array read from a file, not created by this library.
+        readonly bool _read;
+
         internal override void WriteObject(PdfWriter writer)
         {
-            // Save two bytes in PDF stream...
-            if (Elements.Count == 1)
-            {
-                var xxx = Elements[0];
+            // Save two bytes in PDF stream... FreePDF: only for an array that this library created. An array read from
+            // a file is written as it was: written as its one reference, the page differed from the file, so that
+            // reading the page's content made the save write the page.
+            if (Elements.Count == 1 && !_read)
                 Elements[0].WriteObject(writer);
-            }
             else
                 base.WriteObject(writer);
         }

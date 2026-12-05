@@ -161,7 +161,7 @@ namespace PdfSharp.Pdf.Advanced
         /// An empty dictionary is created if it does not exist.
         /// </summary>
         public PdfNameDictionary Names
-            => Elements.GetRequiredDictionary<PdfNameDictionary>(Keys.Names, VCF.CreateIndirect);
+            => GetForReading(Keys.Names, () => Elements.GetRequiredDictionary<PdfNameDictionary>(Keys.Names, VCF.CreateIndirect));
 
         /// <summary>
         /// Gets the /Names dictionary of this document.
@@ -188,7 +188,7 @@ namespace PdfSharp.Pdf.Advanced
         /// </summary>
         [Obsolete("Use GetDestinations or GetRequiredDestinations.")]
         public PdfNamedDestinations Destinations
-            => Elements.GetRequiredDictionary<PdfNamedDestinations>(Keys.Dests, VCF.CreateIndirect);
+            => GetForReading(Keys.Dests, () => Elements.GetRequiredDictionary<PdfNamedDestinations>(Keys.Dests, VCF.CreateIndirect));
 
         /// <summary>
         /// Gets the named destinations dictionary of this document.
