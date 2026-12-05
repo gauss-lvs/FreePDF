@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- A file whose trailer `/Size` is not an integer that fits an int (too large, a real number or a name) opens. It threw
-  an `InvalidOperationException` ("expected to be of type 'PdfInteger'") in every open mode. `/Size` is read as absent;
-  an Append save numbers new objects after the file's own, as the cross-reference table gives them.
+- A file whose trailer `/Size` is not a direct integer up to one more than the largest object number (too large, a real
+  number, a name or a reference) opens for import and modification. It threw an `InvalidOperationException`
+  ("expected to be of type 'PdfInteger'", or "Indirect reference without value") in every open mode. An update needs
+  `/Size` to know which object numbers the file declares, so `PdfDocumentOpenMode.Append` refuses such a file with a
+  `PdfReaderException`; a copy saved in Modify mode has a valid `/Size`.
 
 ## 7.21.0
 

@@ -384,12 +384,18 @@ namespace PdfSharp.Pdf.IO
                 // The trailer is never encrypted, so a direct dictionary is complete as parsed.
                 var encryptItem = _document.Trailer!.Elements[PdfTrailer.Keys.Encrypt];
                 bool crossReferenceStream = _document.Trailer is PdfCrossReferenceStream;
-                // FreePDF: /Size only tells an Append save which object numbers the file declares, and the
-                // cross-reference table tells that as well. A /Size that is not an integer that fits an int is read as
-                // absent; it threw an InvalidOperationException.
-                int size = _document.Trailer.Elements.GetValue(PdfTrailer.Keys.Size, VCF.NoTransform) is PdfInteger { Value: >= 0 } declared
-                    ? declared.Value
-                    : 0;
+                // FreePDF: /Size tells an Append save which object numbers the file declares, free ones included. It is
+                // a direct integer (ISO 32000-1 Table 15), at most one more than the largest object number. Import and
+                // Modify do not need it, so any other value is read as absent there; it threw an InvalidOperationException
+                // in every open mode. An update without it could reuse a declared number, or overflow the numbers of new
+                // objects, so Append refuses the file.
+                bool sizeIsValid = _document.Trailer.Elements[PdfTrailer.Keys.Size] is PdfInteger { Value: >= 0 and <= PdfObjectID.MaxObjectNumber + 1 };
+                int size = sizeIsValid ? ((PdfInteger)_document.Trailer.Elements[PdfTrailer.Keys.Size]!).Value : 0;
+                if (openMode == PdfDocumentOpenMode.Append && !sizeIsValid)
+                {
+                    throw new PdfReaderException("The /Size entry of this file's trailer is invalid, so the object numbers the file declares are unknown " +
+                        "and the file cannot be updated incrementally. Open it with PdfDocumentOpenMode.Modify to save a repaired copy.");
+                }
                 if (encryptItem is PdfDictionary)
                 {
                     _document.SecurityHandler.PrepareForReading();
