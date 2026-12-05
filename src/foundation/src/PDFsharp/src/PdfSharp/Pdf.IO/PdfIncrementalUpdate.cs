@@ -31,6 +31,7 @@ namespace PdfSharp.Pdf.IO
         /// </summary>
         internal void RecordOriginalObjects(PdfDocument document, HashSet<PdfObjectID> fileObjects)
         {
+            _highestFileObjectNumber = fileObjects.Count == 0 ? 0 : fileObjects.Max(id => id.ObjectNumber);
             foreach (var iref in document.IrefTable.TransitiveClosure(document.Trailer))
             {
                 if (iref.Value is { } value && fileObjects.Contains(iref.ObjectID))
@@ -280,9 +281,7 @@ namespace PdfSharp.Pdf.IO
             // FreePDF: object numbers stop at 8,388,607 (ISO 32000-1 Annex C). A file that declares numbers up to there
             // has none left for the update's new objects, or for its cross-reference stream, which is an object of its
             // own. The update was written with larger numbers and a /Size that the next update refused.
-            int needed = Math.Max(Math.Max(_size - 1, document.IrefTable.MaxObjectNumber), written.Count == 0 ? 0 : written.Max(iref => iref.ObjectNumber));
-            if (_crossReferenceStream)
-                needed++;
+            long needed = HighestObjectNumber(written) + (_crossReferenceStream ? 1 : 0);
             if (needed > PdfObjectID.MaxObjectNumber)
             {
                 throw new NotSupportedException(Invariant($"This update needs object number {needed}, and the largest a PDF file can have is ") +
@@ -320,9 +319,8 @@ namespace PdfSharp.Pdf.IO
             // Cross-reference streams and the trailer are not encrypted (ISO 32000-1, 7.6.1).
             writer.EffectiveSecurityHandler = null;
 
-            int highest = Math.Max(_size - 1, document.IrefTable.MaxObjectNumber);
-            foreach (var iref in written)
-                highest = Math.Max(highest, iref.ObjectNumber);
+            // Checked above: at most PdfObjectID.MaxObjectNumber.
+            int highest = (int)HighestObjectNumber(written);
             var entries = written.Select(iref => new Entry(iref.ObjectNumber, iref.GenerationNumber, iref.Position)).ToList();
 
             if (_crossReferenceStream)
@@ -330,6 +328,14 @@ namespace PdfSharp.Pdf.IO
             else
                 WriteCrossReferenceTable(document, writer, entries, highest);
         }
+
+        /// <summary>
+        /// Gets the highest object number of the file and the update: the numbers the file declares with /Size, the
+        /// numbers of its objects, and those of the objects the update writes. Numbers given to objects that the
+        /// update does not write, such as a page added and removed again, are not in the file.
+        /// </summary>
+        long HighestObjectNumber(List<PdfReference> written)
+            => Math.Max(Math.Max(_size - 1L, _highestFileObjectNumber), written.Count == 0 ? 0 : written.Max(iref => iref.ObjectNumber));
 
         /// <summary>
         /// Writes an object. A page leaves out the values it inherits and that were copied onto it when the file was
@@ -642,6 +648,7 @@ namespace PdfSharp.Pdf.IO
         readonly long _startXRef;
         readonly bool _crossReferenceStream;
         readonly int _size;
+        int _highestFileObjectNumber;
         readonly int _headerVersion;
         readonly Dictionary<PdfObjectID, byte[]?> _hashes = new();
         readonly Dictionary<PdfObjectID, Dictionary<string, byte[]>> _inheritedPageValues = new();

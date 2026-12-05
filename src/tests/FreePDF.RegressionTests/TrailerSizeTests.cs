@@ -37,8 +37,9 @@ public class TrailerSizeTests
         return TestPdf.Latin1.GetBytes(file.Replace("/Size 5 ", $"/Size {size} "));
     }
 
-    // Objects 1 to 4 as above and the cross-reference stream 5, which declares /Size.
-    static byte[] WithCrossReferenceStream(int size)
+    // Objects 1 to 4 as above and the cross-reference stream 5, which declares /Size. With extra, the file also has
+    // that object number, an empty dictionary.
+    static byte[] WithCrossReferenceStream(int size, int? extra = null)
     {
         var pdf = new MemoryStream();
         var offsets = new List<long>();
@@ -53,10 +54,19 @@ public class TrailerSizeTests
             offsets.Add(pdf.Position);
             Write($"{offsets.Count} 0 obj\n{body}\nendobj\n");
         }
+        long? extraAt = null;
+        if (extra != null)
+        {
+            extraAt = pdf.Position;
+            Write($"{extra} 0 obj\n<< >>\nendobj\n");
+        }
         var start = pdf.Position;
         offsets.Add(start);
+        if (extraAt != null)
+            offsets.Add(extraAt.Value);
         var data = offsets.SelectMany(offset => new[] { (byte)1, (byte)(offset >> 24), (byte)(offset >> 16), (byte)(offset >> 8), (byte)offset, (byte)0, (byte)0 }).ToArray();
-        Write($"5 0 obj\n<< /Type /XRef /Size {size} /W [1 4 2] /Index [1 5] /Root 1 0 R /Info 4 0 R /Length {data.Length} >>\nstream\n");
+        var index = extra == null ? "1 5" : $"1 5 {extra} 1";
+        Write($"5 0 obj\n<< /Type /XRef /Size {size} /W [1 4 2] /Index [{index}] /Root 1 0 R /Info 4 0 R /Length {data.Length} >>\nstream\n");
         pdf.Write(data, 0, data.Length);
         Write($"\nendstream\nendobj\nstartxref\n{start}\n%%EOF\n");
         return pdf.ToArray();
@@ -108,6 +118,36 @@ public class TrailerSizeTests
             saved = output.ToArray();
         }
         using var reopened = PdfReader.Open(new MemoryStream(saved), PdfDocumentOpenMode.Append);
+        Assert.Equal(90, reopened.Pages[0].Elements.GetInteger("/Rotate"));
+    }
+
+    // The cross-reference stream's number is one more than the highest, which overflowed for int.MaxValue.
+    [Fact]
+    public void An_update_of_a_file_with_the_largest_int_as_an_object_number_is_refused()
+    {
+        var original = WithCrossReferenceStream(6, int.MaxValue);
+
+        Assert.Throws<NotSupportedException>(() => SaveAppended(original, document => document.Pages[0].Elements.SetInteger("/Rotate", 90)));
+    }
+
+    // A number given to an object that the update does not write leaves the file's numbers as they were.
+    [Fact]
+    public void An_update_without_the_page_it_added_and_removed_again_needs_no_new_number()
+    {
+        byte[] saved;
+        using (var document = PdfReader.Open(new MemoryStream(WithInformation(NoNumberLeft)), PdfDocumentOpenMode.Append))
+        {
+            var added = document.AddPage();
+            document.Pages.Remove(added);
+            document.Pages[0].Elements.SetInteger("/Rotate", 90);
+            using var output = new MemoryStream();
+            document.Save(output);
+            saved = output.ToArray();
+        }
+
+        Assert.Contains($"/Size {NoNumberLeft} ", TestPdf.Latin1.GetString(saved).Substring(TestPdf.Latin1.GetString(saved).LastIndexOf("trailer", StringComparison.Ordinal)));
+        using var reopened = PdfReader.Open(new MemoryStream(saved), PdfDocumentOpenMode.Append);
+        Assert.Equal(1, reopened.PageCount);
         Assert.Equal(90, reopened.Pages[0].Elements.GetInteger("/Rotate"));
     }
 
