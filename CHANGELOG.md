@@ -13,6 +13,18 @@
 - `PdfPage.HasAnnotations` is false for a page whose `/Annots` is not an array, as `PdfPage.Annotations` reads such
   a page. It threw an `InvalidOperationException` for a dictionary, a number or a name. It is also true once an
   annotation is added to a page that had none; it kept its first answer.
+- `ContentReader.ReadContent` reads content as text extraction does. A string that starts with FE FF or FF FE keeps
+  its bytes: content strings are character codes (ISO 32000-1 9.4.3). One that started with FE FF was read as UTF-16
+  text, so `CString.Value` held the decoded text and writing the content back changed its bytes; one that started
+  with FF FE threw a `NullReferenceException`. A backslash before 8 or 9 is ignored, as before any character that is
+  not an escape: `(a\8b)` is "a8b", it was "a", a backspace and "b". A number above the double range throws a
+  `ContentReaderException` ("Number out of range."); it was Infinity on .NET and an `OverflowException` on .NET
+  Framework. Inline image data that starts with `I`, such as `I(A`, no longer throws a
+  `NullReferenceException`, and ">>" in a literal string of an inline dictionary is string data; it threw a
+  `ContentReaderException`.
+- Changed result: inline image data ends at the first `EI` between white-space in every mode, as text extraction
+  has read it. Data that holds white-space, `EI` and white-space itself ends there. The default mode found the real
+  end in one such case by chance: when the data ended with " EI" directly before the real `EI`.
 
 ## 7.20.0
 

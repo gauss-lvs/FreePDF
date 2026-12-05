@@ -47,11 +47,11 @@ namespace PdfSharp.Pdf.Content
         }
 
         /// <summary>
-        /// Text extraction mode (ISO 32000-1 7.2 and 7.3). Every string byte stays one character: without this mode, a
-        /// string that starts with FE FF is read as UTF-16BE text and one that starts with FF FE ends the token, but
-        /// in a content stream both are character codes. Octal escapes take only the digits 0 to 7. An operator is
-        /// every regular character up to the next white-space or delimiter, so unknown operators can be skipped.
-        /// A number that is not finite is a syntax error.
+        /// Text extraction mode: an operator is every regular character up to the next white-space or delimiter
+        /// (ISO 32000-1 7.2.2), so unknown operators can be skipped. In every mode, a string byte stays one character
+        /// (content strings are character codes, 9.4.3, also when they start with FE FF or FF FE), octal escapes take
+        /// only the digits 0 to 7, a number that is not finite is a syntax error, ">>" in a literal string of an
+        /// inline dictionary is string data, and inline images use the positions where BI, ID and EI started.
         /// </summary>
         internal bool Extracting { get; set; }
 
@@ -136,14 +136,9 @@ namespace PdfSharp.Pdf.Content
         /// </summary>
         public CSymbol ScanBeginImage()
         {
-            // The backward searches for B, I and E can stop at a byte the lexer has already looked ahead into, such
-            // as image data that starts with I. Extraction mode uses the positions where the operators started.
-            int biIndex = _charIndex;
-            if (Extracting)
-                biIndex = _tokenStart;
-            else
-                AdjustBackwards(ref biIndex, 'B');
-            biIndex += 3;
+            // The positions where the operators started: a backward search for B, I and E stopped at a byte the lexer
+            // had already looked ahead into, such as image data that starts with I.
+            int biIndex = _tokenStart + 3;
 
             bool ascii85 = false;
             do
@@ -157,13 +152,8 @@ namespace PdfSharp.Pdf.Content
             } while (Symbol != CSymbol.Operator || Token != "ID");
 
             Debug.Assert(Token == "ID");
-            if (Extracting)
-                _charIndex = _tokenStart;
-            else
-                AdjustBackwards(ref _charIndex, 'I');
-            int idIndex = _charIndex - 1;
-            if (Extracting)
-                idIndex = Math.Max(idIndex, biIndex);
+            _charIndex = _tokenStart;
+            int idIndex = Math.Max(_charIndex - 1, biIndex);
             SetPosition(_charIndex);
 
             var biBytes = _content[biIndex..idIndex];
@@ -180,12 +170,7 @@ namespace PdfSharp.Pdf.Content
         /// </summary>
         public CSymbol ScanImageData()
         {
-            int idIndex = _charIndex;
-            if (Extracting)
-                idIndex = _tokenStart;
-            else
-                AdjustBackwards(ref idIndex, 'I');
-            idIndex += 3;
+            int idIndex = _tokenStart + 3;
 
             // Look for '<ws>EI<ws>', as 'EI' may be part of the binary image data here too.
             int eiIndex = -1;
@@ -207,13 +192,8 @@ namespace PdfSharp.Pdf.Content
             if (_currChar == Chars.EOF)
                 ContentReaderDiagnostics.HandleUnexpectedCharacter(_currChar);
 
-            if (Extracting)
-                _charIndex = eiIndex;
-            else
-                AdjustBackwards(ref _charIndex, 'E');
-            int endIndex = _charIndex - 1;
-            if (Extracting)
-                endIndex = Math.Max(endIndex, idIndex);
+            _charIndex = eiIndex;
+            int endIndex = Math.Max(_charIndex - 1, idIndex);
             SetPosition(_charIndex);
 
             var idBytes = _content[idIndex..endIndex];
@@ -304,7 +284,7 @@ namespace PdfSharp.Pdf.Content
             {
                 char ch;
                 _token.Append(ch = ScanNextChar());
-                if (Extracting && inString)
+                if (inString)
                 {
                     // Inside a literal string only parentheses and escapes count, not << or >> (ISO 32000-1 7.3.4.2).
                     if (ch == '\\')
@@ -331,23 +311,9 @@ namespace PdfSharp.Pdf.Content
                 }
                 else if (!inHexString && ch == '(')
                 {
-                    if (inString)
-                        ++nestedStringParen;
-                    else
-                    {
-                        inString = true;
-                        nestedStringParen = 0;
-                    }
+                    inString = true;
+                    nestedStringParen = 0;
                 }
-                else if (inString && ch == ')')
-                {
-                    if (nestedStringParen > 0)
-                        --nestedStringParen;
-                    else
-                        inString = false;
-                }
-                else if (inString && ch == '\\')
-                    _token.Append(ScanNextChar());
                 else if (ch == '>')
                 {
                     if (inHexString)
@@ -504,16 +470,10 @@ namespace PdfSharp.Pdf.Content
                 // Case: The number is too big for long or has too many decimal digits for our own code,
                 // so we provide it as real only.
                 // Number will be parsed by .NET.
-                if (Extracting)
-                {
-                    // .NET Framework throws OverflowException here and .NET returns infinity.
-                    if (!Double.TryParse(_token.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out _tokenAsReal)
-                        || Double.IsInfinity(_tokenAsReal))
-                        ContentReaderDiagnostics.ThrowContentReaderException("Number out of range.");
-                    return Symbol = CSymbol.Real;
-                }
-                _tokenAsReal = Double.Parse(_token.ToString(), CultureInfo.InvariantCulture);
-
+                // .NET Framework throws OverflowException here and .NET returns infinity.
+                if (!Double.TryParse(_token.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out _tokenAsReal)
+                    || Double.IsInfinity(_tokenAsReal))
+                    ContentReaderDiagnostics.ThrowContentReaderException("Number out of range.");
                 return Symbol = CSymbol.Real;
             }
 
@@ -582,226 +542,102 @@ namespace PdfSharp.Pdf.Content
             ClearToken();
             int parenLevel = 0;
             char ch = ScanNextChar();
-            // Test UNICODE string
-            if (!Extracting && ch == '\xFE' && _nextChar == '\xFF')
+            // 8-bit characters.
+            while (true)
             {
-                // I’m not sure if the code is correct in any case.
-                // ? Can a UNICODE character not start with ')' as hibyte
-                // ? What about \# escape sequences
-                ScanNextChar();
-                char chHi = ScanNextChar();
-                if (chHi == ')')
+            SkipChar:
+                switch (ch)
                 {
-                    // The empty Unicode string...
-                    ScanNextChar();
-                    return Symbol = CSymbol.String;
-                }
-                char chLo = ScanNextChar();
-                ch = (char)((chHi << 8) + chLo);
-                while (true)
-                {
-                SkipChar:
-                    switch (ch)
-                    {
-                        case '(':
-                            parenLevel++;
-                            break;
-
-                        case ')':
-                            if (parenLevel == 0)
-                            {
-                                ScanNextChar();
-                                return Symbol = CSymbol.String;
-                            }
-                            parenLevel--;
-                            break;
-
-                        case '\\':
-                            {
-                                // TODO_OLD: not sure that this is correct...
-                                ch = ScanNextChar();
-                                switch (ch)
-                                {
-                                    case 'n':
-                                        ch = Chars.LF;
-                                        break;
-
-                                    case 'r':
-                                        ch = Chars.CR;
-                                        break;
-
-                                    case 't':
-                                        ch = Chars.HT;
-                                        break;
-
-                                    case 'b':
-                                        ch = Chars.BS;
-                                        break;
-
-                                    case 'f':
-                                        ch = Chars.FF;
-                                        break;
-
-                                    case '(':
-                                        ch = Chars.ParenLeft;
-                                        break;
-
-                                    case ')':
-                                        ch = Chars.ParenRight;
-                                        break;
-
-                                    case '\\':
-                                        ch = Chars.BackSlash;
-                                        break;
-
-                                    case Chars.LF:
-                                        ch = ScanNextChar();
-                                        goto SkipChar;
-
-                                    default:
-                                        if (Char.IsDigit(ch))
-                                        {
-                                            // Octal character code.
-                                            int n = ch - '0';
-                                            if (Char.IsDigit(_nextChar))
-                                            {
-                                                n = n * 8 + ScanNextChar() - '0';
-                                                if (Char.IsDigit(_nextChar))
-                                                    n = n * 8 + ScanNextChar() - '0';
-                                            }
-                                            ch = (char)n;
-                                        }
-                                        break;
-                                }
-                                break;
-                            }
-
-                            //case '#':
-                            //    ContentReaderDiagnostics.HandleUnexpectedCharacter('#');
-                            //    break;
-
-                            //default:
-                            //    // Every other char is appended to the token.
-                            //    break;
-                    }
-                    _token.Append(ch);
-                    chHi = ScanNextChar();
-                    if (chHi == ')' || chHi == Chars.EOF)
-                    {
-                        // At the end of the content the string ends too.
-                        if (chHi == ')')
-                            ScanNextChar();
+                    case Chars.EOF:
+                        // The content ends inside the string: what was read is the string. Reading on appended EOF
+                        // characters without end.
                         return Symbol = CSymbol.String;
-                    }
-                    chLo = ScanNextChar();
-                    ch = (char)((chHi << 8) + chLo);
-                }
-            }
-            else if (!Extracting && ch == '\xFF' && _nextChar == '\xFE')  // Little endian?
-            {
-                // Is this possible?
-                Debug.Assert(false, "Found UTF-16LE string. Please send us the PDF file and we will fix it (issues (at) pdfsharp.net).");
-                return Symbol = CSymbol.None;
-            }
-            else
-            {
-                // 8-bit characters.
-                while (true)
-                {
-                SkipChar:
-                    switch (ch)
-                    {
-                        case Chars.EOF:
-                            // The content ends inside the string: what was read is the string. Reading on appended EOF
-                            // characters without end.
+
+                    case '(':
+                        parenLevel++;
+                        break;
+
+                    case ')':
+                        if (parenLevel == 0)
+                        {
+                            ScanNextChar();
                             return Symbol = CSymbol.String;
+                        }
+                        parenLevel--;
+                        break;
 
-                        case '(':
-                            parenLevel++;
-                            break;
-
-                        case ')':
-                            if (parenLevel == 0)
+                    case '\\':
+                        {
+                            ch = ScanNextChar();
+                            switch (ch)
                             {
-                                ScanNextChar();
-                                return Symbol = CSymbol.String;
-                            }
-                            parenLevel--;
-                            break;
+                                case 'n':
+                                    ch = Chars.LF;
+                                    break;
 
-                        case '\\':
-                            {
-                                ch = ScanNextChar();
-                                switch (ch)
-                                {
-                                    case 'n':
-                                        ch = Chars.LF;
-                                        break;
+                                case 'r':
+                                    ch = Chars.CR;
+                                    break;
 
-                                    case 'r':
-                                        ch = Chars.CR;
-                                        break;
+                                case 't':
+                                    ch = Chars.HT;
+                                    break;
 
-                                    case 't':
-                                        ch = Chars.HT;
-                                        break;
+                                case 'b':
+                                    ch = Chars.BS;
+                                    break;
 
-                                    case 'b':
-                                        ch = Chars.BS;
-                                        break;
+                                case 'f':
+                                    ch = Chars.FF;
+                                    break;
 
-                                    case 'f':
-                                        ch = Chars.FF;
-                                        break;
+                                case '(':
+                                    ch = Chars.ParenLeft;
+                                    break;
 
-                                    case '(':
-                                        ch = Chars.ParenLeft;
-                                        break;
+                                case ')':
+                                    ch = Chars.ParenRight;
+                                    break;
 
-                                    case ')':
-                                        ch = Chars.ParenRight;
-                                        break;
+                                case '\\':
+                                    ch = Chars.BackSlash;
+                                    break;
 
-                                    case '\\':
-                                        ch = Chars.BackSlash;
-                                        break;
+                                case Chars.LF:
+                                    ch = ScanNextChar();
+                                    goto SkipChar;
 
-                                    case Chars.LF:
-                                        ch = ScanNextChar();
-                                        goto SkipChar;
-
-                                    default:
-                                        // Sync with ScanStringLiteral.
-                                        if (Extracting ? IsOctal(ch) : Char.IsDigit(ch))
+                                default:
+                                    // Sync with ScanStringLiteral.
+                                    if (IsOctal(ch))
+                                    {
+                                        // Octal character code.
+                                        int n = ch - '0';
+                                        if (IsOctal(_nextChar))
                                         {
-                                            // Octal character code.
-                                            int n = ch - '0';
-                                            if (Extracting ? IsOctal(_nextChar) : Char.IsDigit(_nextChar))
-                                            {
+                                            n = n * 8 + ScanNextChar() - '0';
+                                            if (IsOctal(_nextChar))
                                                 n = n * 8 + ScanNextChar() - '0';
-                                                if (Extracting ? IsOctal(_nextChar) : Char.IsDigit(_nextChar))
-                                                    n = n * 8 + ScanNextChar() - '0';
-                                            }
-                                            ch = (char)n;
                                         }
-                                        // Otherwise the backslash is ignored (ISO 32000-1 7.3.4.2).
-                                        break;
-                                }
-                                break;
+                                        ch = (char)n;
+                                    }
+                                    // Otherwise the backslash is ignored (ISO 32000-1 7.3.4.2).
+                                    break;
                             }
+                            break;
+                        }
 
-                            //case '#':
-                            //    ContentReaderDiagnostics.HandleUnexpectedCharacter('#');
-                            //    break;
+                        //case '#':
+                        //    ContentReaderDiagnostics.HandleUnexpectedCharacter('#');
+                        //    break;
 
-                            //default:
-                            //    // Every other char is appended to the token.
-                            //    break;
-                    }
-                    _token.Append(ch);
-                    //token.Append(Encoding.GetEncoding(1252).GetString(new byte[] { (byte)ch }));
-                    ch = ScanNextChar();
+                        //default:
+                        //    // Every other char is appended to the token.
+                        //    break;
                 }
+                _token.Append(ch);
+                //token.Append(Encoding.GetEncoding(1252).GetString(new byte[] { (byte)ch }));
+                ch = ScanNextChar();
             }
         }
 
@@ -853,16 +689,6 @@ namespace PdfSharp.Pdf.Content
                 _token.Append((char)hex);
                 ScanNextChar();
             }
-            string chars = _token.ToString();
-            int count = chars.Length;
-            // Check for UTF-16BE encoding.
-            if (!Extracting && count > 2 && chars[0] == '\xFE' && chars[1] == '\xFF')
-            {
-                Debug.Assert(count % 2 == 0); // #PRD runtime check
-                _token.Length = 0;
-                for (int idx = 2; idx < count; idx += 2)
-                    _token.Append((char)((chars[idx] << 8) + chars[idx + 1]));
-            }
             return Symbol = CSymbol.HexString;
 
             static char LogError(char ch)
@@ -913,18 +739,6 @@ namespace PdfSharp.Pdf.Content
             _charIndex = charIndex;
             _currChar = (char)_content[_charIndex++];
             _nextChar = (char)_content[_charIndex++];
-        }
-
-        /// <summary>
-        /// Find index of BI, ID, or EI.
-        /// </summary>
-        void AdjustBackwards(ref int index, char stop)
-        {
-            index = Math.Min(index, _content.Length - 1);
-            while (index >= 0 && (char)_content[index] != stop)
-                index--;
-            if (index < 0)
-                ContentReaderDiagnostics.ThrowContentReaderException("Inline-image delimiter was not found.");
         }
 
         /// <summary>
