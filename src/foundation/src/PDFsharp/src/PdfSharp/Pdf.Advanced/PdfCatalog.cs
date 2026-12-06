@@ -129,7 +129,7 @@ namespace PdfSharp.Pdf.Advanced
         /// Gets the metadata dictionary of this document.
         /// An empty dictionary is created if it does not exist.
         /// </summary>
-        [Obsolete("Use GetMetadata or GetRequiredMetadata.")]
+        [Obsolete("Use GetMetadata or GetOrCreateMetadata.")]
         public PdfMetadata Metadata
             => Elements.GetRequiredDictionary<PdfMetadata>(Keys.Metadata, VCF.CreateIndirect);
 
@@ -163,15 +163,15 @@ namespace PdfSharp.Pdf.Advanced
         /// Gets the /Names dictionary of this document.
         /// Returns null if it does not exist.
         /// </summary>
-        public PdfNameDictionary? GetNames() 
-            => Elements.GetDictionary<PdfNameDictionary>(Keys.Metadata);
+        public PdfNameDictionary? GetNames()
+            => Elements.GetDictionary<PdfNameDictionary>(Keys.Names);
 
         /// <summary>
         /// Gets the /Names dictionary of this document.
         /// It is created if it does not exist.
         /// </summary>
         public PdfNameDictionary GetOrCreateNames() 
-            => Elements.GetRequiredDictionary<PdfNameDictionary>(Keys.Metadata, VCF.CreateIndirect);
+            => Elements.GetRequiredDictionary<PdfNameDictionary>(Keys.Names, VCF.CreateIndirect);
 
         /// <summary>
         /// Gets a value indicating whether the document has a /Dests dictionary.
