@@ -540,7 +540,9 @@ namespace PdfSharp.Pdf
         {
             get
             {
-                if (_contents == null)
+                // FreePDF: through GetForReading, so that a save puts back the single stream, the indirect array or the
+                // missing entry that the page had, while the array made here is unchanged.
+                _contents ??= GetForReading(Keys.Contents, () =>
                 {
                     if (true) // || Document.IsImported)
                     {
@@ -585,7 +587,8 @@ namespace PdfSharp.Pdf
                     //  Document.xrefTable.Add(_content);
                     //}
                     Elements[Keys.Contents] = _contents;
-                }
+                    return _contents;
+                });
                 return _contents;
             }
         }
@@ -689,7 +692,7 @@ namespace PdfSharp.Pdf
             get
             {
                 // Get or create annotations array.
-                var annots = Elements.GetRequiredArray<PdfAnnotations>(Keys.Annots, VCF.Create);
+                var annots = GetForReading(Keys.Annots, () => Elements.GetRequiredArray<PdfAnnotations>(Keys.Annots, VCF.Create));
                 annots.Page = this;
                 return annots;
                 //if (_annotations == null)
@@ -830,7 +833,8 @@ namespace PdfSharp.Pdf
             get
             {
 #if true
-                return field ??= Elements.GetRequiredDictionary<PdfResources>(InheritablePageKeys.Resources, VCF.Create);
+                return field ??= GetForReading(InheritablePageKeys.Resources,
+                    () => Elements.GetRequiredDictionary<PdfResources>(InheritablePageKeys.Resources, VCF.Create));
 #else
                 return _resources ??= (PdfResources?)Elements.GetValue(InheritablePageKeys.Resources, VCF.Create)
                                       ?? NRT.ThrowOnNull<PdfResources>();

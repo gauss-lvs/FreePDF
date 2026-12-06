@@ -593,6 +593,57 @@ namespace PdfSharp.Pdf
         }
 
         /// <summary>
+        /// FreePDF: records an entry that a getter created to be read (such as an empty /Outlines, /Annots or /Contents),
+        /// or put in place of an object of another type or of a single content stream, with what the entry
+        /// held before.
+        /// </summary>
+        internal void RecordCreatedOnRead(PdfDictionary owner, string key, PdfItem? before, PdfContainer created)
+            => (_createdOnRead ??= []).Add((owner, key, before, created, created.ToString() ?? ""));
+
+        /// <summary>
+        /// FreePDF: puts back what each recorded entry held before, while the object created for it is as it was
+        /// created, so that reading a file is no change: an Append save wrote these objects, which a signature's
+        /// permissions may not allow, and a Modify save wrote empty entries. The last read first, so that an entry
+        /// created inside another one created on read (the /Fields of a new /AcroForm) is put back before it.
+        /// </summary>
+        void PutBackUnusedReads()
+        {
+            if (_decodedOnRead != null)
+            {
+                foreach (var content in _decodedOnRead)
+                    content.PutBackEncoding();
+                _decodedOnRead = null;
+            }
+            if (_createdOnRead == null)
+                return;
+            for (int index = _createdOnRead.Count - 1; index >= 0; index--)
+            {
+                var (owner, key, before, created, asCreated) = _createdOnRead[index];
+                var now = owner.Elements[key];
+                if (!ReferenceEquals(now is PdfReference reference ? reference.Value : now, created) || created.ToString() != asCreated)
+                    continue;
+                // A direct object that the read replaced and the caller has used since, in another container or read
+                // there as another type, stays where it is; the created entry is saved, as it was before.
+                if (before is PdfObject { IsDead: true } or PdfObject { ParentInfo: not null })
+                    continue;
+                if (before == null)
+                    owner.Elements.Remove(key);
+                else
+                    owner.Elements[key] = before;
+            }
+            _createdOnRead = null;
+        }
+
+        List<(PdfDictionary Owner, string Key, PdfItem? Before, PdfContainer Created, string AsCreated)>? _createdOnRead;
+
+        /// <summary>
+        /// FreePDF: records a content stream that was decoded to be read, for <see cref="PdfContent.PutBackEncoding"/>.
+        /// </summary>
+        internal void RecordDecodedOnRead(PdfContent content) => (_decodedOnRead ??= []).Add(content);
+
+        List<PdfContent>? _decodedOnRead;
+
+        /// <summary>
         /// Dispatches PrepareForSave to the objects that need it.
         /// </summary>
         void PrepareForSave()
@@ -615,6 +666,9 @@ namespace PdfSharp.Pdf
 
             // Let catalog do the rest.
             Catalog.PrepareForSave();
+
+            // FreePDF: what a getter only created to be read is not saved.
+            PutBackUnusedReads();
 
             // #PDF-UA  // TODO rewrite
             // Create PdfMetadata now to include the final document information in XMP generation.

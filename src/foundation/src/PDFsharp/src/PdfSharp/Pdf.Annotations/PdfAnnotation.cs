@@ -165,7 +165,7 @@ namespace PdfSharp.Pdf.Annotations
         /// </summary>
         public string Contents
         {
-            get => Elements.GetString(Keys.Contents, true);
+            get => Elements.GetString(Keys.Contents);
             set
             {
                 Elements.SetString(Keys.Contents, value);
