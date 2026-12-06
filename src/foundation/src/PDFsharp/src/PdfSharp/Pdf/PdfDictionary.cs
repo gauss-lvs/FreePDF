@@ -156,9 +156,10 @@ namespace PdfSharp.Pdf
             var before = Elements[key];
             var value = get();
             // A direct object of a base type that the read only gave its type is dead now, and the entry holds the same
-            // object in its new type: nothing was created.
-            if (!ReferenceEquals(before, Elements[key]) && before is not { IsDead: true })
-                Owner?.RecordCreatedOnRead(this, key, before, value);
+            // object in its new type: nothing was created. A document opened for import is never saved, so it keeps
+            // nothing to put back.
+            if (Owner is { CanModify: true } && !ReferenceEquals(before, Elements[key]) && before is not { IsDead: true })
+                Owner.RecordCreatedOnRead(this, key, before, value);
             return value;
         }
 

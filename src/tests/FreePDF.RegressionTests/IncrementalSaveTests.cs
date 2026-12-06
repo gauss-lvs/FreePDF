@@ -229,6 +229,74 @@ public class IncrementalSaveTests
         Assert.Null(asRead.GetValue(content));
     }
 
+    // Pages whose filtered content streams lead to one value that they share.
+    static byte[] PagesSharingAValue(int pages, string value)
+    {
+        var objects = new List<string>
+        {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            $"<< /Type /Pages /Kids [{string.Join(" ", Enumerable.Range(3, pages).Select(number => $"{number} 0 R"))}] /Count {pages} >>",
+        };
+        for (int index = 0; index < pages; index++)
+            objects.Add($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 200] /Contents {3 + pages + index} 0 R >>");
+        for (int index = 0; index < pages; index++)
+            objects.Add($"<< /Filter /ASCIIHexDecode /ZZPrivate {3 + 2 * pages} 0 R /Length {FilteredHex.Length} >>\nstream\n{FilteredHex}\nendstream");
+        objects.Add(value);
+        return TestPdf.Create(objects.ToArray());
+    }
+
+#if NET8_0_OR_GREATER
+    // Each content stream wrote the whole shared value out as text before the limit stopped it, so reading many pages
+    // cost the value's size many times over.
+    [Fact]
+    public void Content_streams_that_lead_to_one_large_value_do_not_each_write_it_out()
+    {
+        const int pages = 40;
+        var original = PagesSharingAValue(pages, "(" + new string('a', 2_000_000) + ")");
+        using var document = PdfReader.Open(new MemoryStream(original), PdfDocumentOpenMode.Modify);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int index = 0; index < pages; index++)
+            _ = ((PdfSharp.Pdf.Advanced.PdfReference)document.Pages[index].Contents.Elements[0]).Value;
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.True(allocated < 50_000_000, $"{allocated / 1_000_000} MB allocated");
+    }
+#endif
+
+    // A content stream kept the text it compares until the save, so many streams that lead to one value just under
+    // the limit held that value many times over. It keeps a digest, and is still put back.
+    [Fact]
+    public void A_content_stream_keeps_a_digest_of_what_it_leads_to_and_not_its_text()
+    {
+        var original = FilteredContent(false, "/Filter /ASCIIHexDecode /ZZPrivate 5 0 R", FilteredHex, "(" + new string('a', 60_000) + ")");
+
+        var result = Save(original, document =>
+        {
+            var content = ReadContent(document);
+            var asRead = typeof(PdfSharp.Pdf.Advanced.PdfContent).GetField("_asRead", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .GetValue(content);
+            Assert.NotNull(asRead);
+            foreach (var property in asRead!.GetType().GetProperties().Where(property => property.PropertyType == typeof(string)))
+                Assert.True(((string?)property.GetValue(asRead) ?? "").Length < 1_000, $"{property.Name} keeps a long text");
+        });
+
+        Assert.Equal(original, result);
+    }
+
+    // A document opened for import cannot be saved: it has nothing to put back, and kept what its getters created.
+    [Fact]
+    public void A_document_opened_for_import_keeps_nothing_to_put_back()
+    {
+        using var document = PdfReader.Open(new MemoryStream(Classic()), PdfDocumentOpenMode.Import);
+
+        _ = document.Pages[0].Annotations;
+        _ = document.Outlines;
+
+        var createdOnRead = typeof(PdfDocument).GetField("_createdOnRead", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        Assert.Null(createdOnRead.GetValue(document));
+    }
+
     // Parameters held in another object, and a filter array the caller kept, changed after reading the content: the
     // encoding was put back with the changed parameters or filter, so the page's content was the predictor's bytes, or
     // hexadecimal digits read as Flate data.
