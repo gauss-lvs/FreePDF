@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Flattening a list box takes time in proportion to the options it draws. Each drawn option was looked up in the
+  list of selected options, so a list box with 200,000 options, all selected and all drawn, took 24 s on .NET
+  Framework and 4 s on .NET 10. It takes under 1 s now.
 - `PdfPages.InsertRange` copies each link once, and a link, a GoTo action or an annotation's `/P` that leads to a
   page of the inserted range leads to the inserted page. A link with an explicit `/Dest` to a page of the range was
   there twice: once leading to the inserted page and once to a hidden copy of the page outside the page tree. The
