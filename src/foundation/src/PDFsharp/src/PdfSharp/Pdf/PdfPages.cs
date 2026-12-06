@@ -998,6 +998,12 @@ namespace PdfSharp.Pdf
                     throw new PdfReaderException("Invalid dictionary in the page tree.");
 
                 var type = dictionary.Elements.GetName(Keys.Type);
+                // A dictionary that already plays another role (the root of this tree, read through the catalog's
+                // /Pages, say) is no node of the tree: converting it would destroy it in that role.
+                bool otherRole = dictionary.GetType() != typeof(PdfDictionary) && dictionary is not (PdfPage or PdfPageTreeNode);
+                bool otherNode = (type == "/Page" && dictionary is PdfPageTreeNode) || (type == "/Pages" && dictionary is PdfPage);
+                if (otherRole || otherNode)
+                    throw new PdfReaderException("An object in the page tree is also another kind of object.");
                 if (type == "/Page")
                 {
                     var page = dictionary as PdfPage ?? new PdfPage(dictionary, in values);

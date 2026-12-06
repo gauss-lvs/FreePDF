@@ -127,6 +127,21 @@ public class TypeConfusionTests
         Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(bytes), PdfDocumentOpenMode.Modify));
     }
 
+    // The walk of the page tree converted its root, read as the page tree, to a page, which destroyed the root.
+    [Theory]
+    [InlineData(PdfDocumentOpenMode.Import)]
+    [InlineData(PdfDocumentOpenMode.Modify)]
+    [InlineData(PdfDocumentOpenMode.Append)]
+    public void A_page_tree_entry_naming_a_page_is_a_reader_error(PdfDocumentOpenMode mode)
+    {
+        var bytes = TestPdf.Create(new[] {
+            "<< /Type /Catalog /Pages 3 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 200] >>" });
+
+        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(bytes), mode));
+    }
+
     [Fact]
     public void A_root_entry_naming_a_string_is_a_reader_error()
     {

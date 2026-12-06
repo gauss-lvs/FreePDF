@@ -93,4 +93,39 @@ public class DirectEncryptionDictionaryTests
 
         Assert.Contains(" re", Content(reopened));
     }
+
+    // A wrong 'startxref' makes the parser rebuild the cross-reference table and the trailer; the rebuilt trailer
+    // takes its encryption dictionary from the file's trailer.
+    static byte[] DirectlyEncryptedWithAWrongStartXRef(bool aes256)
+    {
+        var text = TestPdf.Latin1.GetString(DirectlyEncrypted(aes256, "user"));
+        return TestPdf.Latin1.GetBytes(Regex.Replace(text, @"startxref\s+\d+", "startxref\n9"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_rebuilt_file_is_decrypted_with_the_user_password(bool aes256)
+    {
+        var bytes = DirectlyEncryptedWithAWrongStartXRef(aes256);
+
+        using var document = PdfReader.Open(new MemoryStream(bytes), "user", PdfDocumentOpenMode.Import);
+
+        Assert.Contains(" re", Content(document));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_rebuilt_file_is_edited_with_the_owner_password_and_stays_readable(bool aes256)
+    {
+        var bytes = DirectlyEncryptedWithAWrongStartXRef(aes256);
+
+        using var saved = new MemoryStream();
+        using (var editing = PdfReader.Open(new MemoryStream(bytes), "owner", PdfDocumentOpenMode.Modify))
+            editing.Save(saved);
+        using var reopened = PdfReader.Open(new MemoryStream(saved.ToArray()), "user", PdfDocumentOpenMode.Import);
+
+        Assert.Contains(" re", Content(reopened));
+    }
 }

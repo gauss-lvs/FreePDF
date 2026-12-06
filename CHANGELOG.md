@@ -1,5 +1,13 @@
 # FreePDF changelog
 
+## Unreleased
+
+- An encrypted file whose trailer holds the encryption dictionary directly (as MuPDF writes it) opens when its
+  cross-reference table has to be rebuilt, for example after a wrong `startxref`. It threw a
+  `NullReferenceException` with every password, also with none.
+- A file whose catalog `/Pages` names a page, or whose page tree names an object that already plays another role,
+  throws a `PdfReaderException`. It threw an `InvalidOperationException` ("This dictionary cannot be used anymore").
+
 ## 7.21.0
 
 - A file encrypted with crypt filters (encryption V4 or V5) whose stream gives its `/Filter` or `/DecodeParms` as a
