@@ -2234,6 +2234,12 @@ namespace PdfSharp.Pdf.IO
         // file's table marks the objects free that its cross-reference stream gives (7.5.8.4).
         readonly Dictionary<int, int?> _deciding = new();
 
+        /// <summary>
+        /// The highest object number that a cross-reference section of the file names, in use or free (FreePDF). A
+        /// trailer's /Size can leave out the last entries.
+        /// </summary>
+        internal int HighestDeclaredNumber => _decided.Count == 0 ? 0 : _decided.Keys.Max();
+
         void Decide(int number, int? generation)
         {
             if (!_deciding.TryGetValue(number, out var current) || current == null && generation != null)
