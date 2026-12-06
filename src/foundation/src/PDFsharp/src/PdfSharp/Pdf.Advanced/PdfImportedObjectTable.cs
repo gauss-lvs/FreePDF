@@ -70,6 +70,11 @@ namespace PdfSharp.Pdf.Advanced
         public PdfReference this[PdfObjectID externalID] => _externalIDs[externalID.ToString()];
 
         /// <summary>
+        /// FreePDF: forgets the copy of an external object, so that the next import copies it again.
+        /// </summary>
+        internal void Remove(PdfObjectID externalID) => _externalIDs.Remove(externalID.ToString());
+
+        /// <summary>
         /// Saves the table's entries, for an import that restores them if it fails.
         /// </summary>
         internal Dictionary<string, PdfReference> CreateSnapshot() => new(_externalIDs);
