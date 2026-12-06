@@ -15,12 +15,12 @@ namespace PdfSharp.Pdf.IO
     /// </summary>
     sealed class PdfIncrementalUpdate
     {
-        internal PdfIncrementalUpdate(byte[] original, long startXRef, bool crossReferenceStream, int size, int headerVersion)
+        internal PdfIncrementalUpdate(byte[] original, long startXRef, bool crossReferenceStream, int highestDeclaredNumber, int headerVersion)
         {
             _original = original;
             _startXRef = startXRef;
             _crossReferenceStream = crossReferenceStream;
-            _size = size;
+            _highestDeclaredNumber = highestDeclaredNumber;
             _headerVersion = headerVersion;
         }
 
@@ -31,7 +31,6 @@ namespace PdfSharp.Pdf.IO
         /// </summary>
         internal void RecordOriginalObjects(PdfDocument document, HashSet<PdfObjectID> fileObjects)
         {
-            _highestFileObjectNumber = fileObjects.Count == 0 ? 0 : fileObjects.Max(id => id.ObjectNumber);
             foreach (var iref in document.IrefTable.TransitiveClosure(document.Trailer))
             {
                 if (iref.Value is { } value && fileObjects.Contains(iref.ObjectID))
@@ -330,12 +329,12 @@ namespace PdfSharp.Pdf.IO
         }
 
         /// <summary>
-        /// Gets the highest object number of the file and the update: the numbers the file declares with /Size, the
-        /// numbers of its objects, and those of the objects the update writes. Numbers given to objects that the
-        /// update does not write, such as a page added and removed again, are not in the file.
+        /// Gets the highest object number of the file and the update: the highest the file declares (with /Size, its
+        /// objects and its cross-reference entries) and those of the objects the update writes. Numbers given to
+        /// objects that the update does not write, such as a page added and removed again, are not in the file.
         /// </summary>
         long HighestObjectNumber(List<PdfReference> written)
-            => Math.Max(Math.Max(_size - 1L, _highestFileObjectNumber), written.Count == 0 ? 0 : written.Max(iref => iref.ObjectNumber));
+            => Math.Max(_highestDeclaredNumber, written.Count == 0 ? 0L : written.Max(iref => iref.ObjectNumber));
 
         /// <summary>
         /// Writes an object. A page leaves out the values it inherits and that were copied onto it when the file was
@@ -647,8 +646,7 @@ namespace PdfSharp.Pdf.IO
         readonly byte[] _original;
         readonly long _startXRef;
         readonly bool _crossReferenceStream;
-        readonly int _size;
-        int _highestFileObjectNumber;
+        readonly int _highestDeclaredNumber;
         readonly int _headerVersion;
         readonly Dictionary<PdfObjectID, byte[]?> _hashes = new();
         readonly Dictionary<PdfObjectID, Dictionary<string, byte[]>> _inheritedPageValues = new();

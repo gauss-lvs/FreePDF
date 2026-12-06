@@ -384,7 +384,8 @@ namespace PdfSharp.Pdf.IO
                 // The trailer is never encrypted, so a direct dictionary is complete as parsed.
                 var encryptItem = _document.Trailer!.Elements[PdfTrailer.Keys.Encrypt];
                 bool crossReferenceStream = _document.Trailer is PdfCrossReferenceStream;
-                // FreePDF: /Size tells an Append save which object numbers the file declares, free ones included. It is
+                // FreePDF: /Size, with the cross-reference entries, tells an Append save which object numbers the file
+                // declares, free ones included. It is
                 // a direct integer (ISO 32000-1 Table 15), at most one more than the largest object number. Import and
                 // Modify do not need it, so any other value is read as absent there; it threw an InvalidOperationException
                 // in every open mode. An update without it could reuse a declared number, or overflow the numbers of new
@@ -525,6 +526,16 @@ namespace PdfSharp.Pdf.IO
                 }
                 // The objects the file has. Objects the preparation below creates are new in an update.
                 var fileObjects = new HashSet<PdfObjectID>(_document.IrefTable.AllObjectIDs);
+                // FreePDF: an update numbers its new objects after every number the file declares: /Size - 1, the
+                // numbers of its objects, and each cross-reference entry, free ones included. A file that declares a
+                // number past the largest a PDF file can have leaves the update none, and new numbers counted on from
+                // there overflowed.
+                int declared = Math.Max(Math.Max(size - 1, parser.HighestDeclaredNumber), fileObjects.Count == 0 ? 0 : fileObjects.Max(id => id.ObjectNumber));
+                if (openMode == PdfDocumentOpenMode.Append && declared > PdfObjectID.MaxObjectNumber)
+                {
+                    throw new PdfReaderException(Invariant($"This file declares object number {declared}, and the largest a PDF file can have is ") +
+                        Invariant($"{PdfObjectID.MaxObjectNumber}, so it cannot be updated incrementally. Open it with PdfDocumentOpenMode.Modify to save a repaired copy."));
+                }
 
                 // ISO 32000-1 Table 28: the page tree is required. Without it the file's pages are unreachable, and
                 // Modify would drop them as unreachable objects.
@@ -588,7 +599,7 @@ namespace PdfSharp.Pdf.IO
                     else
                         _document.Pages.PreservePageTree();
                     // New objects must not reuse numbers the file declares, free ones included.
-                    _document.IrefTable.MaxObjectNumber = Math.Max(_document.IrefTable.MaxObjectNumber, size - 1);
+                    _document.IrefTable.MaxObjectNumber = Math.Max(_document.IrefTable.MaxObjectNumber, declared);
                 }
                 else
                 {
@@ -608,7 +619,7 @@ namespace PdfSharp.Pdf.IO
                     // rewrite objects nobody changed, such as outline items. Preparing once now makes those rewrites
                     // part of the recorded state, so that only real changes differ when the document is saved.
                     _document.Catalog.PrepareForSave();
-                    _document.IncrementalUpdate = new PdfIncrementalUpdate(original!, parser.StartXRef, crossReferenceStream, size,
+                    _document.IncrementalUpdate = new PdfIncrementalUpdate(original!, parser.StartXRef, crossReferenceStream, declared,
                         GetPdfFileVersion(header));
                     _document.IncrementalUpdate.RecordOriginalObjects(_document, fileObjects);
                     _document.IncrementalUpdate.Encrypted = effectiveSecurityHandler != null;

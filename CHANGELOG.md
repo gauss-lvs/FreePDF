@@ -12,6 +12,10 @@
 - An update that needs an object number past 8,388,607, for a new object or for its cross-reference stream, is
   refused with a `NotSupportedException` before anything is written. It was written with such numbers, and the next
   update refused the file.
+- An update numbers its new objects, and its cross-reference stream, after every number the file declares, including
+  cross-reference entries that a too small `/Size` leaves out. It took the number such a free entry declares.
+  `PdfDocumentOpenMode.Append` refuses a file that declares an object number past 8,388,607 with a
+  `PdfReaderException`; new numbers counted on from `int.MaxValue` overflowed into negative numbers.
 
 ## 7.21.0
 
