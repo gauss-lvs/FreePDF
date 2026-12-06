@@ -360,6 +360,8 @@
     <Compile Include="..\PdfSharp\Pdf.IO\Parser.cs" Link="Pdf.IO\Parser.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfIncrementalUpdate.cs" Link="Pdf.IO\PdfIncrementalUpdate.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfModificationPermissions.cs" Link="Pdf.IO\PdfModificationPermissions.cs" />
+    <Compile Include="..\PdfSharp\Pdf.IO\PdfModificationPermissions.FieldLock.cs" Link="Pdf.IO\PdfModificationPermissions.FieldLock.cs" />
+    <Compile Include="..\PdfSharp\Pdf.IO\PdfModificationPermissions.Snapshot.cs" Link="Pdf.IO\PdfModificationPermissions.Snapshot.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfParsedObjects.cs" Link="Pdf.IO\PdfParsedObjects.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfObjectWalker.cs" Link="Pdf.IO\PdfObjectWalker.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfReader.cs" Link="Pdf.IO\PdfReader.cs" />
@@ -401,6 +403,15 @@
     <Compile Include="..\PdfSharp\Pdf.Signatures\PdfValidationData.cs" Link="Pdf.Signatures\PdfValidationData.cs" />
     <Compile Include="..\PdfSharp\Pdf.Signatures\PdfSignatureVerification.cs" Link="Pdf.Signatures\PdfSignatureVerification.cs" />
     <Compile Include="..\PdfSharp\Pdf.Signatures\PdfSignatureVerifier.cs" Link="Pdf.Signatures\PdfSignatureVerifier.cs" />
+    <Compile Include="..\PdfSharp\Pdf.Signatures\PdfSignatureVerifier.ByteRange.cs" Link="Pdf.Signatures\PdfSignatureVerifier.ByteRange.cs" />
+    <Compile Include="..\PdfSharp\Pdf.Signatures\PdfSignatureVerifier.Certificates.cs" Link="Pdf.Signatures\PdfSignatureVerifier.Certificates.cs" />
+    <Compile Include="..\PdfSharp\Pdf.Signatures\PdfSignatureVerifier.Cms.cs" Link="Pdf.Signatures\PdfSignatureVerifier.Cms.cs" />
+    <Compile Include="..\PdfSharp\Pdf.Signatures\PdfSignatureVerifier.Crl.cs" Link="Pdf.Signatures\PdfSignatureVerifier.Crl.cs" />
+    <Compile Include="..\PdfSharp\Pdf.Signatures\PdfSignatureVerifier.Document.cs" Link="Pdf.Signatures\PdfSignatureVerifier.Document.cs" />
+    <Compile Include="..\PdfSharp\Pdf.Signatures\PdfSignatureVerifier.Hashes.cs" Link="Pdf.Signatures\PdfSignatureVerifier.Hashes.cs" />
+    <Compile Include="..\PdfSharp\Pdf.Signatures\PdfSignatureVerifier.LaterChanges.cs" Link="Pdf.Signatures\PdfSignatureVerifier.LaterChanges.cs" />
+    <Compile Include="..\PdfSharp\Pdf.Signatures\PdfSignatureVerifier.Ocsp.cs" Link="Pdf.Signatures\PdfSignatureVerifier.Ocsp.cs" />
+    <Compile Include="..\PdfSharp\Pdf.Signatures\PdfSignatureVerifier.Revocation.cs" Link="Pdf.Signatures\PdfSignatureVerifier.Revocation.cs" />
     <Compile Include="..\PdfSharp\Pdf.Signatures\PostQuantumSupport.cs" Link="Pdf.Signatures\PostQuantumSupport.cs" />
     <Compile Include="..\PdfSharp\Pdf.Structure\PdfAttributesBase.cs" Link="Pdf.Structure\PdfAttributesBase.cs" />
     <Compile Include="..\PdfSharp\Pdf.Structure\PdfLayoutAttributes.cs" Link="Pdf.Structure\PdfLayoutAttributes.cs" />

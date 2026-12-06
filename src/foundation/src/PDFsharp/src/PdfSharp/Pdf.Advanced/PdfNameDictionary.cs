@@ -28,13 +28,9 @@ namespace PdfSharp.Pdf.Advanced
         internal PdfNameDictionary(PdfDictionary dictionary)
             : base(dictionary)
         {
-            var dests = Elements.GetDictionary(Keys.Dests);
-            if (dests != null)
-            {
-                if (dests is not PdfNameTreeNode dests2)
-                    dests2 = new PdfNameTreeNode(dests);
-                _dests = dests2;
-            }
+            // FreePDF: the typed read puts a direct /Dests dictionary it transforms back in its place; a transformation by
+            // hand left the dead dictionary in /Names, and the save threw.
+            _dests = Elements.GetDictionary<PdfNameTreeNode>(Keys.Dests);
         }
 
         /// <summary>

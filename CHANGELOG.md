@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+- Flattening a list box takes time in proportion to the options it draws. Each drawn option was looked up in the
+  list of selected options, so a list box with 200,000 options, all selected and all drawn, took 24 s on .NET
+  Framework and 4 s on .NET 10. It takes under 1 s now.
+- `PdfPages.InsertRange` copies each link once, and a link, a GoTo action or an annotation's `/P` that leads to a
+  page of the inserted range leads to the inserted page. A link with an explicit `/Dest` to a page of the range was
+  there twice: once leading to the inserted page and once to a hidden copy of the page outside the page tree. The
+  other links and `/P` led to such hidden copies only, and the saved file carried them. A document inserted twice
+  gets annotations of its own for each copy; the second copy's links and `/P` led to the pages of the first. Files
+  that the annotations attach, and their fonts and images, stay shared.
+- `PdfCatalog.GetNames()` gives the catalog's `/Names` dictionary, or null when there is none. It read `/Metadata`:
+  it gave the XMP metadata stream as a name dictionary, or null for a document that has `/Names` and no metadata.
+- `PdfCatalog.GetOrCreateNames()` gives or creates the catalog's `/Names` dictionary. It read `/Metadata`: it
+  replaced metadata that had been read before with an empty name dictionary.
+- A document whose `/Names` holds its `/Dests` tree directly saves after the name dictionary is read. When `/Dests`
+  had been read through the untyped elements first, reading `PdfCatalog.Names`, `HasNames` or `GetNames()` left a
+  dead dictionary in `/Names`, and the save threw an `InvalidOperationException`.
+- Reading a document does not change it. `PdfDocument.Outlines`, `PdfDocument.ViewerPreferences`,
+  `PdfDocument.AcroForm`, `PdfCatalog.Names`, `PdfCatalog.Destinations`, `PdfForm.Fields`, `PdfFormField.Kids`,
+  `PdfPage.Annotations`, `PdfPage.Resources` and `PdfPage.Contents` create the entry when the file has none, so that
+  it can be read; `PdfPage.Contents` also makes an array of a single content stream. A save no longer writes such an
+  entry while it is still as it was created, and puts back what the file had. An Append save wrote new objects: on a
+  file with an approval signature the signature became Indeterminate, and on a certified file the save refused. A
+  Modify save wrote empty entries. `PdfAnnotation.Contents` no longer creates an empty `/Contents` when it is read. A
+  content array of one stream that was read from a file is written as an array; it was written as the stream's
+  reference, so reading `PdfPage.Contents` made the save write the page. A content stream with a filter that
+  `PdfPage.Contents` decoded is saved with its encoded data, `/Filter` and `/DecodeParms` as the file had them while
+  the stream, its filter and its parameters are unchanged; it was saved decoded, so an Append save wrote it again and a
+  certified file refused the save. A stream with a crypt filter is still saved decoded.
+- A content stream with a predictor (`/DecodeParms` with `/Predictor`) that `PdfPage.Contents` decoded no longer keeps
+  its `/DecodeParms`. When the save compressed the content again, the file kept the old parameters, so the page's
+  content was read back through the predictor and was garbage.
+- A link read from a file keeps its border. Every save added `/BS << /W 0 >>` and `/Border [0 0 0]` to each link
+  that had none of them, which hid the border that the file's `/Border` or the default gave it. A link that this
+  library creates still gets them.
+- Signing or saving a file whose `/Outlines` names an object that a widget also names as its appearance keeps the
+  bookmarks. The save put a new, empty outline root in place of `/Outlines`.
 - A file whose trailer `/Size` is not an integer that fits an int (too large, a real number or a name), or is a
   reference to a missing object, opens for import and modification. It threw an `InvalidOperationException`
   ("expected to be of type 'PdfInteger'", or "Indirect reference without value") in every open mode.
