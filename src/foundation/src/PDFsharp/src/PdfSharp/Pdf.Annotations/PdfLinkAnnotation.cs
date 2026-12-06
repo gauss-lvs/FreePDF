@@ -43,7 +43,12 @@ namespace PdfSharp.Pdf.Annotations
             : base(document)
         {
             Initialize();
+            _created = true;
         }
+
+        // FreePDF: a link created by this library, not read from a file. Only such a link gets the border defaults
+        // below when it is written; a link read from a file keeps the border it has.
+        readonly bool _created;
 
         /// <summary>
         /// Initializes a new instance of this class using the elements of the specified dictionary.
@@ -268,13 +273,14 @@ namespace PdfSharp.Pdf.Annotations
             // “If neither the Border nor the BS entry is present, the border is drawn as a solid line with a width of 1 point.”
             // After this issue was fixed in newer Reader versions older PDFsharp created documents show an ugly solid border.
             // The following hack fixes this by specifying a 0 width border.
-            //if (Elements[Keys.BS] == null) // TODO #US373 Just a null check.
-            if (!Elements.HasValue(Keys.BS)) // #US373
+            // FreePDF: only for a link that this library created. A link read from a file is written as it was:
+            // /BS << /W 0 >> overrides the border that its /Border gives, or that the default draws, so every Modify
+            // save changed how the file's links look.
+            if (_created && !Elements.HasValue(Keys.BS)) // #US373
                 Elements[Keys.BS] = new PdfLiteral("<</Type/Border/W 0>>");
 
             // May be superfluous. See comment above.
-            //if (Elements[PdfAnnotation.Keys.Border] == null) // TODO #US373 Just a null check.
-            if (!Elements.HasValue(PdfAnnotation.Keys.Border)) // #US373
+            if (_created && !Elements.HasValue(PdfAnnotation.Keys.Border)) // #US373
                 Elements[PdfAnnotation.Keys.Border] = new PdfLiteral("[0 0 0]");
 
             switch (_linkType)

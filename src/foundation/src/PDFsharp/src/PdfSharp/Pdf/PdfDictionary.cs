@@ -147,6 +147,23 @@ namespace PdfSharp.Pdf
             => GetEnumerator();
 
         /// <summary>
+        /// FreePDF: gets an entry through a getter that creates it when it is missing, and records an object that this
+        /// read created, or put in place of an object of another type, so that a save puts back what the dictionary had
+        /// while that object is still as it was created. Reading a file is then no change.
+        /// </summary>
+        internal T GetForReading<T>(string key, Func<T> get) where T : PdfContainer
+        {
+            var before = Elements[key];
+            var value = get();
+            // A direct object of a base type that the read only gave its type is dead now, and the entry holds the same
+            // object in its new type: nothing was created. A document opened for import is never saved, so it keeps
+            // nothing to put back.
+            if (Owner is { CanModify: true } && !ReferenceEquals(before, Elements[key]) && before is not { IsDead: true })
+                Owner.RecordCreatedOnRead(this, key, before, value);
+            return value;
+        }
+
+        /// <summary>
         /// Returns a string with the content of this object in a readable form.
         /// Useful for debugging purposes only.
         /// </summary>

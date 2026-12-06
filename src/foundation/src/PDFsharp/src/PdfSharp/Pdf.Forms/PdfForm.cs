@@ -34,8 +34,7 @@ namespace PdfSharp.Pdf.Forms
         {
             get
             {
-                var fields = Elements.GetRequiredValue<PdfFormFields>(Keys.Fields, VCF.CreateIndirect);
-                return fields;
+                return GetForReading(Keys.Fields, () => Elements.GetRequiredValue<PdfFormFields>(Keys.Fields, VCF.CreateIndirect));
             }
         }
 
