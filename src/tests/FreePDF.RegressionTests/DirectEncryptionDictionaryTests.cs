@@ -117,7 +117,7 @@ public class DirectEncryptionDictionaryTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void A_rebuilt_file_is_edited_with_the_owner_password_and_stays_readable(bool aes256)
+    public void A_rebuilt_file_opens_for_editing_with_the_owner_password_and_saves_a_readable_file(bool aes256)
     {
         var bytes = DirectlyEncryptedWithAWrongStartXRef(aes256);
 
