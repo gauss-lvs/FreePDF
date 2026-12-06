@@ -134,8 +134,8 @@ namespace PdfSharp.Pdf.Advanced
 
             // The limits are checked after each part is added, so that one large value cannot pass them, and before a
             // part whose size is known is written out or sorted, so that a large value shared by many streams is not
-            // written out for each of them. Every entry and element adds at least two characters, and a string or a
-            // name at least its length.
+            // written out for each of them. A dictionary entry adds at least two characters, an array element at least
+            // one (an empty literal adds only its space), and a string or a name at least its length.
             bool Append(PdfItem? item, int depth)
             {
                 if (depth > 32 || visited.Count > 256 || text.Length > limit)
@@ -158,7 +158,7 @@ namespace PdfSharp.Pdf.Advanced
                         text.Append(">> ");
                         return text.Length <= limit;
                     case PdfArray array:
-                        if (text.Length + 2L * array.Elements.Count > limit)
+                        if (text.Length + (long)array.Elements.Count > limit)
                             return false;
                         text.Append("[ ");
                         foreach (var element in array.Elements)

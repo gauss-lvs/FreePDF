@@ -264,6 +264,23 @@ public class IncrementalSaveTests
     }
 #endif
 
+    // An array element adds one character only when it is an empty literal, so the check before walking an array must
+    // not count more; an array that fits under the limit still lets the stream be put back.
+    [Fact]
+    public void A_content_stream_that_leads_to_an_array_of_empty_literals_under_the_limit_keeps_what_to_put_back()
+    {
+        var original = FilteredContent(false, "/Filter /ASCIIHexDecode /ZZPrivate 5 0 R", FilteredHex, "[]");
+        using var document = PdfReader.Open(new MemoryStream(original), PdfDocumentOpenMode.Modify);
+        var array = (PdfArray)document.Internals.GetObject(new PdfObjectID(5))!;
+        for (int index = 0; index < 40_000; index++)
+            array.Elements.Add(new PdfLiteral(""));
+
+        var content = ReadContent(document);
+
+        var asRead = typeof(PdfSharp.Pdf.Advanced.PdfContent).GetField("_asRead", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        Assert.NotNull(asRead.GetValue(content));
+    }
+
     // A content stream kept the text it compares until the save, so many streams that lead to one value just under
     // the limit held that value many times over. It keeps a digest, and is still put back.
     [Fact]
