@@ -349,13 +349,16 @@ namespace PdfSharp.Pdf.Forms
             double leading = size * 1.15;
             double top = height - inset;
             var options = content.Options!;
+            // Looked up by hash: searching the list of selected indices for every drawn option took time that grew with
+            // the number of options times the number selected.
+            var selected = new HashSet<int>(content.SelectedIndices);
             for (int index = 0; index < options.Count; index++)
             {
                 double lineTop = top - index * leading;
                 if (lineTop - leading < 0)
                     break;
                 // Selected options are highlighted as Acrobat does.
-                if (content.SelectedIndices.Contains(index))
+                if (selected.Contains(index))
                     stream.Append(Invariant($"0.6 0.75 0.86 rg {inset - 1} {lineTop - leading} {width - 2 * inset + 2} {leading} re f\n"));
                 stream.Append(Invariant($"BT\n{font.ResourceName} {size} Tf {color}\n{inset} {lineTop - size} Td\n"));
                 stream.Append(font.Operand(options[index])).Append(" Tj\nET\n");
