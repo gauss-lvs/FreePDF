@@ -229,13 +229,13 @@ namespace PdfSharp.Pdf
             var insertPages = new PdfPage[pageCount];
             var importPages = new PdfPage[pageCount];
 
-            // 1st create all new pages.
+            // 1st create all new pages, without their annotations.
             for (int idx = 0, insertIndex = index, importIndex = startIndex;
                 importIndex < startIndex + pageCount;
                 idx++, insertIndex++, importIndex++)
             {
                 var importPage = document.Pages[importIndex];
-                var page = ImportExternalPage(importPage);
+                var page = ImportExternalPage(importPage, false);
                 insertPages[idx] = page;
                 importPages[idx] = importPage;
 
@@ -249,120 +249,23 @@ namespace PdfSharp.Pdf
                     page.TrimMargins = Owner.Settings.TrimMargins;
             }
 
-            // 2nd copy link annotations that are in the range of the imported pages.
-            for (int idx = 0, importIndex = startIndex;
-                importIndex < startIndex + pageCount;
-                idx++, importIndex++)
+            // 2nd copy the annotations. FreePDF: only now, when every page of the range has its substitute in the
+            // imported object table, so that a link, an action or a /P that leads to a page of the range leads to the
+            // inserted page. Copied with each page, a reference to a later page got a hidden copy of that page outside
+            // the page tree, and /P one of its own page; a second pass then added each link with an explicit /Dest
+            // again with the destination remapped, so that such a link was there twice.
+            // The annotations, actions, fields and the other objects that the annotations lead to are copied for this
+            // insertion: copies that an earlier import of the same document made lead to the pages of that import, so the
+            // links of a document inserted twice led to the first copy. Pages, shared resources and attached files stay
+            // shared.
+            if (pageCount > 0)
             {
-                var importPage = document.Pages[importIndex];
-                var page = insertPages[idx];
-
-                // Get annotations.
-                var annots = importPage.Elements.GetArray(PdfPage.Keys.Annots);
-                if (annots != null)
-                {
-                    var annotations = page.Annotations;
-
-                    // Loop through annotations.
-                    int count = annots.Elements.Count;
-                    for (int idxAnnotation = 0; idxAnnotation < count; idxAnnotation++)
-                    {
-                        var annot = annots.Elements.GetDictionary(idxAnnotation);
-                        if (annot != null)
-                        {
-                            string subtype = annot.Elements.GetString(PdfAnnotation.Keys.Subtype);
-                            if (subtype == "/Link")
-                            {
-                                bool addAnnotation = false;
-                                var newAnnotation = new PdfLinkAnnotation(Owner);
-
-                                PdfName[] importAnnotationKeyNames = annot.Elements.KeyNames;
-                                foreach (var pdfItem in importAnnotationKeyNames)
-                                {
-                                    PdfItem? impItem;
-                                    switch (pdfItem.Value)
-                                    {
-                                        case PdfLinkAnnotation.Keys.BS:
-                                            newAnnotation.Elements.Add(PdfLinkAnnotation.Keys.BS, new PdfLiteral("<</W 0>>"));
-                                            break;
-
-                                        case PdfAnnotation.Keys.F:  // /F 4
-                                            impItem = annot.Elements.GetValue(PdfAnnotation.Keys.F);
-                                            Debug.Assert(impItem is PdfInteger);
-                                            newAnnotation.Elements.Add(PdfAnnotation.Keys.F, impItem.Clone());
-                                            break;
-
-                                        case PdfAnnotation.Keys.Rect:  // /Rect [68.6 681.08 145.71 702.53]
-                                            impItem = annot.Elements.GetValue(PdfAnnotation.Keys.Rect);
-                                            Debug.Assert(impItem is PdfRectangle);
-                                            newAnnotation.Elements.Add(PdfAnnotation.Keys.Rect, impItem.Clone());
-                                            break;
-
-                                        case PdfAnnotation.Keys.StructParent:  // /StructParent 3
-                                            impItem = annot.Elements.GetValue(PdfAnnotation.Keys.StructParent);
-                                            Debug.Assert(impItem is PdfInteger);
-                                            newAnnotation.Elements.Add(PdfAnnotation.Keys.StructParent, impItem.Clone());
-                                            break;
-
-                                        case PdfAnnotation.Keys.Subtype:  // Already set.
-                                            break;
-
-                                        case PdfLinkAnnotation.Keys.Dest:  // /Dest [30 0 R /XYZ 68 771 0]
-                                            impItem = annot.Elements.GetValue(PdfLinkAnnotation.Keys.Dest);
-                                            impItem = impItem!.Clone(); // NRT
-
-                                            // Is value an array with 5 elements where the first one is an iref?
-                                            if (impItem is PdfArray { Elements.Count: 5 } destArray)
-                                            {
-                                                if (destArray.Elements[0] is PdfReference iref)
-                                                {
-                                                    var iref2 = RemapReference(insertPages, importPages, iref);
-                                                    if (iref2 != null)
-                                                    {
-                                                        destArray.Elements[0] = iref2;
-                                                        newAnnotation.Elements.Add("/Dest", destArray);
-                                                        addAnnotation = true;
-                                                    }
-                                                }
-                                            }
-                                            break;
-
-                                        default:
-#if DEBUG_
-                                            Debug-Break.Break(true);
-#endif
-                                            break;
-
-                                    }
-                                }
-                                // Add newAnnotations only it points to an imported page.
-                                if (addAnnotation)
-                                    annotations.Add(newAnnotation);
-                            }
-                        }
-                    }
-
-                    // At least one link annotation found?
-                    if (annotations.Count > 0)
-                    {
-#if DEBUG_
-                        // BUG_OLD!!! HACK_OLD to make it work: Fails if there already are annotations. // ReviewSTLA.
-                        var annots2 = page.Elements.GetArray(PdfPage.Keys.Annots);
-                        if (annots2 is null)
-                        {
-                            page.Elements.Add(PdfPage.Keys.Annots, annotations);
-                        }
-#else
-                        var annots2 = page.Elements.GetArray(PdfPage.Keys.Annots);
-                        if (annots2 is not null)
-                            _ = typeof(int);  // Temporary line for breakpoints.
-
-                        //Owner._irefTable.Add(annotations);
-                        page.Elements.Add(PdfPage.Keys.Annots, annotations);
-#endif
-                    }
-                }
+                var importedObjectTable = Owner.FormTable.GetImportedObjectTable(document);
+                foreach (var objectID in AnnotationObjects(importPages))
+                    importedObjectTable.Remove(objectID);
             }
+            for (int idx = 0; idx < pageCount; idx++)
+                CloneElement(insertPages[idx], importPages[idx], PdfPage.Keys.Annots, false);
 
             // #PDF-UA: Pages were imported.
             if (Document.UAManager != null)
@@ -504,6 +407,48 @@ namespace PdfSharp.Pdf
             return page;
         }
 
+        // The indirect objects of the source that the annotations of the pages lead to, up to the objects that copies of
+        // different pages can share: pages and page tree nodes, shared resources (fonts, images, form XObjects and the
+        // like), attached files, optional content groups and metadata.
+        static HashSet<PdfObjectID> AnnotationObjects(PdfPage[] pages)
+        {
+            var found = new HashSet<PdfObjectID>();
+            var stack = new Stack<PdfItem>();
+            foreach (var page in pages)
+            {
+                if (page.Elements[PdfPage.Keys.Annots] is { } annots)
+                    stack.Push(annots);
+            }
+            while (stack.Count > 0)
+            {
+                var item = stack.Pop();
+                if (item is PdfReference reference)
+                {
+                    if (reference.Value is not { } value || Shared(value) || !found.Add(reference.ObjectID))
+                        continue;
+                    item = value;
+                }
+                if (item is PdfDictionary dict)
+                {
+                    foreach (var element in dict.Elements.Values)
+                        stack.Push(element);
+                }
+                else if (item is PdfArray array)
+                {
+                    foreach (var element in array.Elements)
+                        stack.Push(element);
+                }
+            }
+            return found;
+
+            // An appearance state may be named /Type, so /Type is read as a name only when it is one.
+            static bool Shared(PdfObject value)
+                => value is PdfDictionary dict
+                   && (PdfPageImporter.NameOf(dict, "/Type") is "/Page" or "/Pages" or "/Filespec" or "/EmbeddedFile" or "/OCG" or "/OCMD" or "/Metadata"
+                       || dict.Elements.ContainsKey("/EF"))
+                   || PdfPageImporter.IsSharedResource(value);
+        }
+
         /// <summary>
         /// Helper function for ImportExternalPage.
         /// </summary>
@@ -570,17 +515,6 @@ namespace PdfSharp.Pdf
             if (value is PdfArray { Elements.Count: 4 } array && array.Elements.All(element => element is PdfInteger or PdfReal or PdfLongInteger))
                 return new PdfRectangle(array);
             return value;
-        }
-
-        static PdfReference? RemapReference(PdfPage[] newPages, PdfPage[] impPages, PdfReference iref)  // TODO review
-        {
-            // Directs the iref to a one of the imported pages?
-            for (int idx = 0; idx < newPages.Length; idx++)
-            {
-                if (impPages[idx].Reference == iref)
-                    return newPages[idx].Reference;
-            }
-            return null;
         }
 
         /// <summary>

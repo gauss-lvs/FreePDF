@@ -40,6 +40,40 @@ public class DirectEncryptionDictionaryTests
         return TestPdf.Latin1.GetBytes(text.Substring(0, trailerAt) + trailer);
     }
 
+    // The same file with a cross-reference stream in place of the table and trailer; the stream holds the encryption
+    // dictionary directly. With keep, the catalog also refers to the stream, so a save still writes it as an object.
+    static byte[] DirectlyEncryptedInStream(bool aes256, bool keep)
+    {
+        var text = TestPdf.Latin1.GetString(DirectlyEncrypted(aes256, "user"));
+        var tableAt = text.LastIndexOf("\nxref", StringComparison.Ordinal) + 1;
+        var trailer = Regex.Match(text.Substring(tableAt), @"trailer\s*<<(.*)>>\s*(?:%[^\n]*\n\s*)?startxref", RegexOptions.Singleline);
+        Assert.True(trailer.Success, "Expected a classic trailer.");
+        var size = int.Parse(Regex.Match(trailer.Groups[1].Value, @"/Size\s+(\d+)").Groups[1].Value);
+        var body = text.Substring(0, tableAt);
+        if (keep)
+        {
+            Assert.Single(Regex.Matches(body, @"/Type\s*/Catalog"));
+            body = Regex.Replace(body, @"/Type\s*/Catalog", $"/Type/Catalog/Keep {size} 0 R");
+        }
+        var offsets = new long[size + 1];
+        foreach (Match obj in Regex.Matches(body, @"(?m)^(\d+) 0 obj"))
+            offsets[int.Parse(obj.Groups[1].Value)] = obj.Index;
+        offsets[size] = body.Length;
+        var data = new MemoryStream();
+        for (int number = 0; number <= size; number++)
+        {
+            var offset = offsets[number];
+            if (offset == 0)
+                data.Write(new byte[] { 0, 0, 0, 0, 0, 0xFF, 0xFF }, 0, 7);
+            else
+                data.Write(new[] { (byte)1, (byte)(offset >> 24), (byte)(offset >> 16), (byte)(offset >> 8), (byte)offset, (byte)0, (byte)0 }, 0, 7);
+        }
+        var entries = Regex.Replace(trailer.Groups[1].Value, @"/Size\s+\d+", "");
+        var stream = $"{size} 0 obj\n<< /Type /XRef /Size {size + 1} /W [1 4 2] /Index [0 {size + 1}] {entries} /Length {data.Length} >>\nstream\n";
+        var end = $"\nendstream\nendobj\nstartxref\n{body.Length}\n%%EOF\n";
+        return TestPdf.Latin1.GetBytes(body + stream).Concat(data.ToArray()).Concat(TestPdf.Latin1.GetBytes(end)).ToArray();
+    }
+
     static string Content(PdfDocument document) =>
         TestPdf.Latin1.GetString(document.Pages[0].Contents.Elements.GetDictionary(0)!.Stream!.UnfilteredValue);
 
@@ -92,6 +126,56 @@ public class DirectEncryptionDictionaryTests
         using var reopened = PdfReader.Open(new MemoryStream(saved.ToArray()), "user", PdfDocumentOpenMode.Import);
 
         Assert.Contains(" re", Content(reopened));
+    }
+
+    // A save that keeps the file's encryption writes the handler as an object of its own. The dictionary was still the
+    // trailer's direct value, so the save threw ("already used as a direct one").
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_file_saved_with_its_own_encryption_stays_readable(bool aes256)
+    {
+        var bytes = DirectlyEncrypted(aes256, "user");
+
+        using var saved = new MemoryStream();
+        using (var editing = PdfReader.Open(new MemoryStream(bytes), "owner", PdfDocumentOpenMode.Modify,
+                   new PdfReaderOptions { DoNotResetEncryption = true }))
+        {
+            editing.Info.Title = "Saved again";
+            editing.Save(saved);
+        }
+
+        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(saved.ToArray()), PdfDocumentOpenMode.Import));
+        using var reopened = PdfReader.Open(new MemoryStream(saved.ToArray()), "user", PdfDocumentOpenMode.Import);
+        Assert.Contains(" re", Content(reopened));
+        Assert.Equal("Saved again", reopened.Info.Title);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void A_file_whose_cross_reference_stream_holds_the_encryption_dictionary_is_saved_with_it(bool aes256, bool keep)
+    {
+        var bytes = DirectlyEncryptedInStream(aes256, keep);
+        using (var reading = PdfReader.Open(new MemoryStream(bytes), "user", PdfDocumentOpenMode.Import))
+            Assert.Contains(" re", Content(reading));
+
+        using var saved = new MemoryStream();
+        using (var editing = PdfReader.Open(new MemoryStream(bytes), "owner", PdfDocumentOpenMode.Modify,
+                   new PdfReaderOptions { DoNotResetEncryption = true }))
+        {
+            editing.Info.Title = "Saved again";
+            editing.Save(saved);
+        }
+
+        // The encryption dictionary is written once, as the trailer's object, and not inside another dictionary.
+        Assert.DoesNotMatch(new Regex(@"/Encrypt\s*\d+\s+\d+\s+obj"), TestPdf.Latin1.GetString(saved.ToArray()));
+        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(saved.ToArray()), PdfDocumentOpenMode.Import));
+        using var reopened = PdfReader.Open(new MemoryStream(saved.ToArray()), "user", PdfDocumentOpenMode.Import);
+        Assert.Contains(" re", Content(reopened));
+        Assert.Equal("Saved again", reopened.Info.Title);
     }
 
     // A wrong 'startxref' makes the parser rebuild the cross-reference table and the trailer; the rebuilt trailer
