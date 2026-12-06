@@ -52,6 +52,14 @@
   cross-reference entries that a too small `/Size` leaves out. It took the number such a free entry declares.
   `PdfDocumentOpenMode.Append` refuses a file that declares an object number past 8,388,607 with a
   `PdfReaderException`; new numbers counted on from `int.MaxValue` overflowed into negative numbers.
+- Reading `PdfDocument.SecurityHandler`, or a permission of `PdfDocument.SecuritySettings` such as `PermitPrint`, on a
+  file without encryption no longer changes it. The read put an empty `/Encrypt` dictionary in the trailer; an Append
+  save wrote it, and the saved file no longer opened ("protected with an encryption not supported"). A document that
+  is encrypted on save gets its `/Encrypt` then, as before.
+- A file whose trailer or cross-reference stream holds the encryption dictionary directly, as MuPDF writes it, can be
+  saved in Modify mode with `PdfReaderOptions.DoNotResetEncryption`. The save threw an `InvalidOperationException`
+  ("already used as a direct one"); it now writes the dictionary as an object of its own and the file keeps its
+  encryption.
 
 ## 7.21.0
 
