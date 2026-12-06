@@ -2036,8 +2036,17 @@ namespace PdfSharp.Pdf.IO
 
             void CopyEntry(PdfDictionary dictionary, string key)
             {
-                if (dictionary.Elements[key] is { } value)
-                    trailer.Elements[key] = value is PdfObject { IsIndirect: false } direct ? direct.Clone() : value;
+                if (dictionary.Elements[key] is not { } value)
+                    return;
+                if (value is PdfObject { IsIndirect: false } direct)
+                {
+                    // A clone belongs to no document. A direct /Encrypt (as MuPDF writes it) becomes the security
+                    // handler, which needs the document as one read from an intact trailer has it.
+                    var copy = direct.Clone();
+                    copy.Document = _document;
+                    value = copy;
+                }
+                trailer.Elements[key] = value;
             }
         }
 
