@@ -428,14 +428,9 @@ namespace PdfSharp.Pdf
                         continue;
                     item = value;
                 }
-                if (item is PdfDictionary dict)
+                if (PdfContainer.ItemsOf(item) is { } elements)
                 {
-                    foreach (var element in dict.Elements.Values)
-                        stack.Push(element);
-                }
-                else if (item is PdfArray array)
-                {
-                    foreach (var element in array.Elements)
+                    foreach (var element in elements)
                         stack.Push(element);
                 }
             }

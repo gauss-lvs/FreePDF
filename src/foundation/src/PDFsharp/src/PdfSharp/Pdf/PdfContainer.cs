@@ -43,6 +43,18 @@ namespace PdfSharp.Pdf
         }
 
         /// <summary>
+        /// Gets the values of a dictionary or the elements of an array, in their order, with references as they are (not
+        /// followed); null for any other item. The walks that visit only these values share it. A walk that needs a
+        /// dictionary's keys, to skip or replace entries, lists them itself.
+        /// </summary>
+        internal static IEnumerable<PdfItem>? ItemsOf(PdfItem item) => item switch
+        {
+            PdfDictionary dictionary => dictionary.Elements.Values,
+            PdfArray array => array.Elements,
+            _ => null
+        };
+
+        /// <summary>
         /// Transforms a container to a derived. If the container already is of the requested type,
         /// no action is taken.
         /// </summary>
