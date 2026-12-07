@@ -1,13 +1,6 @@
 ﻿// PDFsharp - A .NET library for processing PDF
 // See the LICENSE file in the solution root for more information.
 
-// Turn on all test code at one place and ensure, that it does not come accidentally to the release build.
-#if true && TEST_CODE
-#define TEST_CODE  // The #define is redundant, but clarifies what it means.
-#else
-#undef TEST_CODE
-#endif
-
 using System.Collections;
 using Microsoft.Extensions.Logging;
 using PdfSharp.Internal;
@@ -31,9 +24,6 @@ namespace PdfSharp.Pdf.Advanced
     /// </remarks>
     sealed class PdfCrossReferenceTable(PdfDocument document) // Must not be derived from PdfObject.
     {
-#if TEST_CODE
-        readonly Stopwatch _stopwatch = new();
-#endif
         /// <summary>
         /// Gets or sets a value indicating whether this table is under construction.
         /// It is true while reading a PDF file.
@@ -437,55 +427,18 @@ namespace PdfSharp.Pdf.Advanced
         }
 
         /// <summary>
-        /// Calculates the transitive closure of the specified PdfObject with the specified depth, i.e. all indirect objects
-        /// recursively reachable from the specified object.
+        /// Gets the indirect objects reachable from the specified object, following every entry of every dictionary and
+        /// array, in the order the walk finds them. The order matters: ImportClosure and DeepCopyClosure copy objects in
+        /// this order, which gives the copies their object numbers, and when a damaged file has two objects with one
+        /// object ID (number and generation), Compact keeps the one found first. The walk has no step budget. The walks
+        /// that judge a signed file are <see cref="PdfSharp.Pdf.IO.PdfObjectWalker"/>, which counts their steps against
+        /// one.
         /// </summary>
         public PdfReference[] TransitiveClosure(PdfObject pdfObject)
         {
-            var logger = PdfSharpLogHost.DocumentProcessingLogger;
-
             CheckConsistence();
-#if TEST_CODE
-            // ReSharper disable once InconsistentNaming because it is test-code.
-            Dictionary<PdfReference, object?> references_old = new();
-            _stopwatch.Reset();
-            _stopwatch.Start();
-            TransitiveClosureImplementation_old(references_old, pdfObject);
-            _stopwatch.Stop();
-            logger.LogInformation(nameof(TransitiveClosureImplementation_old) + " runs {MS}ms.", _stopwatch.ElapsedMilliseconds);
-            logger.LogInformation($"TC: {references_old.Count}");
-            logger.LogInformation("--------------------");
-#endif
-
-#if TEST_CODE
-            _stopwatch.Reset();
-            _stopwatch.Start();
-#endif
             Dictionary<PdfReference, object?> references = new();
             TransitiveClosureImplementation(references, pdfObject);
-#if TEST_CODE
-            _stopwatch.Stop();
-            logger.LogInformation(nameof(TransitiveClosureImplementation) + " runs {MS}ms.", _stopwatch.ElapsedMilliseconds);
-            logger.LogInformation($"TC: {references.Count}");
-            logger.LogInformation("--------------------");
-
-            Debug.Assert(references.Count == references_old.Count);
-#endif
-
-#if TEST_CODE
-            _stopwatch.Reset();
-            _stopwatch.Start();
-            foreach (var val in references_old)
-            {
-                var valNew = references.ContainsKey((PdfReference)val.Key);
-                if (valNew == false)
-                    _ = typeof(int);
-                Debug.Assert(valNew);
-            }
-            _stopwatch.Stop();
-            logger.LogInformation("references_old check runs {MS}ms.", _stopwatch.ElapsedMilliseconds);
-
-#endif
             CheckConsistence();
 
             ICollection collection = references.Keys;
@@ -496,107 +449,13 @@ namespace PdfSharp.Pdf.Advanced
             return irefs;
         }
 
-#if TEST_CODE
         /// <summary>
-        /// This is the old implementation of the transitive closure. It is a recursive implementation.
-        /// We keep it some time to use it for counter-checking the new non-recursive implementation.
+        /// Adds the indirect objects reachable from the specified object to references. The dictionaries and arrays
+        /// still to read wait on a stack, so a deeply nested file cannot overflow the call stack.
         /// </summary>
-        /// <param name="references"></param>
-        /// <param name="pdfObject"></param>
-        void TransitiveClosureImplementation_old(Dictionary<PdfReference, object?> references, PdfObject pdfObject)
-        {
-            IEnumerable? enumerable = null;
-            PdfDictionary? dict;
-            PdfArray? array;
-            if ((dict = pdfObject as PdfDictionary) != null)
-                enumerable = dict.Elements.Values;
-            else if ((array = pdfObject as PdfArray) != null)
-                enumerable = array.Elements;
-            else
-                Debug.Assert(false, "Should not come here.");
-
-            if (enumerable != null!)
-            {
-                foreach (PdfItem item in enumerable)
-                {
-                    if (item is PdfReference iref)
-                    {
-                        // Is this an indirect reference to an object that does not exist?
-                        //if (iref.Document == null)
-                        //{
-                        //    Deb/ug.WriteLine("Dead object detected: " + iref.ObjectID.ToString());
-                        //    PdfReference dead = DeadObject;
-                        //    iref.ObjectID = dead.ObjectID;
-                        //    iref.Document = _document;
-                        //    iref.SetObject(dead.Value);
-                        //    PdfDictionary dict = (PdfDictionary)dead.Value;
-
-                        //    dict.Elements["/DeadObjectCount"] =
-                        //      new PdfInteger(dict.Elements.GetInteger("/DeadObjectCount") + 1);
-
-                        //    iref = dead;
-                        //}
-
-                        if (!ReferenceEquals(iref.Document, document))
-                        {
-                            //Debug.WriteLine($"Bad iref: {iref.ObjectID.ToString()}");
-                            PdfSharpLogHost.PdfReadingLogger.LogError($"Bad iref: {iref.ObjectID.ToString()}");
-                        }
-                        Debug.Assert(ReferenceEquals(iref.Document, document) || iref.Document == null, "External object detected!");
-
-                        if (references.ContainsKey(iref) is false)
-                        {
-                            PdfObject value = iref.Value;
-
-                            // Ignore unreachable objects.
-                            if (iref.Document != null)
-                            {
-                                // ... from trailer hack
-                                if (value == null!) // Can it be null?
-                                {
-                                    iref = _objectTable[iref.ObjectID];
-                                    Debug.Assert(iref.Value != null);
-                                    value = iref.Value;
-                                }
-                                Debug.Assert(ReferenceEquals(iref.Document, document));
-                                references.Add(iref, null);
-                                //Debug.WriteLine(String.Format("objects.Add('{0}', null);", iref.ObjectID.ToString()));
-                                if (value is PdfArray or PdfDictionary)
-                                    TransitiveClosureImplementation_old(references, value);
-                            }
-#if DEBUG
-                            else
-                            {
-                                _ = typeof(int);
-                            }
-#endif
-                        }
-                    }
-                    else
-                    {
-                        if (item is PdfObject pdfObj and (PdfDictionary or PdfArray))
-                            TransitiveClosureImplementation_old(references, pdfObj);
-                    }
-                }
-            }
-        }
-#endif
-        /// <summary>
-        /// The new non-recursive implementation.
-        /// </summary>
-        /// <param name="references"></param>
-        /// <param name="pdfObject"></param>
         void TransitiveClosureImplementation(Dictionary<PdfReference, object?> references, PdfObject pdfObject)
         {
             var logger = PdfSharpLogHost.DocumentProcessingLogger;
-#if TEST_CODE
-            //Dictionary<PdfObject, object?> doubleCheckReferences = [];
-            //Dictionary<PdfObject, object?> pivots = [];
-            int loopCounter = 0;
-            int maxStackLength = 0;
-            int alreadyInTable = 0;
-            int elementsAdded = 0;
-#endif
             // Initialize the stack.
             Stack<PdfObject> stack = [];
             FindReferencedItems(pdfObject);
@@ -605,64 +464,20 @@ namespace PdfSharp.Pdf.Advanced
             while (stack.Count > 0)
             {
                 var pivot = stack.Pop();
-#if TEST_CODE
-                maxStackLength = Math.Max(maxStackLength, stack.Count);
-                loopCounter++;
-
-                //// ReSharper disable once CanSimplifyDictionaryLookupWithTryAdd because TryAdd does not exist in .NET Framework.
-                //if (!pivots.ContainsKey(pivot))
-                //{
-                //    pivots.Add(pivot, null);
-                //}
-                //else
-                //{
-                //    _ = pivot.Equals(null);
-                //    _ = typeof(int);
-                //}
-#endif
                 if (pivot.IsDead)
                     Debugger.Break();
                 FindReferencedItems(pivot);
             }
-#if TEST_CODE
-            logger.LogInformation(
-                "LoopCounter: {LoopCounter}, MaxStackLength: {MaxStackLength}, AlreadyInTable: {AlreadyInTable}, ElementsAdded: {ElementsAdded}",
-                loopCounter, maxStackLength, alreadyInTable, elementsAdded);
-
-            //Dictionary<int, object?> test = [];
-            //foreach (var pivotsValue in pivots.Keys)
-            //{
-            //    if (pivotsValue.ObjectID.ObjectNumber == 0)
-            //        continue;
-
-            //    test.Add(pivotsValue.ObjectID.ObjectNumber, null);
-            //}
-            //int ids = test.Count;
-#endif
             return;
 
             // Add all dictionaries and arrays referenced by the specified object
             // that are not already in references to the stack.
             void FindReferencedItems(PdfObject pdfObj)
             {
-#if DEBUG
-                if (pdfObj.ObjectNumber == 18)
-                    _ = typeof(int);
-#endif
-
-                IEnumerable? items = null;
-                PdfDictionary? dict;
-                PdfArray? array;
-                if ((dict = pdfObj as PdfDictionary) is not null)
-                    items = dict.Elements.Values;
-                else if ((array = pdfObj as PdfArray) is not null)
-                    items = array.Elements;
-                else
-                {
-                    // An indirect number, string or name refers to nothing; the closure of one threw
-                    // NullReferenceException.
+                // An indirect number, string or name refers to nothing; the closure of one threw
+                // NullReferenceException.
+                if (PdfContainer.ItemsOf(pdfObj) is not { } items)
                     return;
-                }
 
                 foreach (PdfItem item in items)
                 {
@@ -671,10 +486,6 @@ namespace PdfSharp.Pdf.Advanced
 
                     if (item is PdfReference iref)
                     {
-#if DEBUG
-                        if (iref.ObjectNumber == 18)
-                            _ = typeof(int);
-#endif
                         // Case: The item is an indirect object.
 
                         // Check if the reference belongs to the current document.
@@ -689,9 +500,6 @@ namespace PdfSharp.Pdf.Advanced
                         // Is the reference not yet in the collection of referenced objects?
                         if (references.ContainsKey(iref))
                         {
-#if TEST_CODE
-                            alreadyInTable++;
-#endif
                             continue;
                         }
 
@@ -735,20 +543,10 @@ namespace PdfSharp.Pdf.Advanced
                             Debug.Assert(ReferenceEquals(iref.Document, document));
                             if (newObject.ObjectID.ObjectNumber != 0)
                                 references.Add(iref, null);
-#if TEST_CODE_
-                            // ReSharper disable once CanSimplifyDictionaryLookupWithTryAdd because of .NET Framework / Standard
-                            if (!doubleCheckReferences.ContainsKey(value))
-                                doubleCheckReferences.Add(value, null);
-                            else
-                                _ = typeof(int);
-#endif
 
                             if (newObject is PdfDictionary or PdfArray) // TODO PdfContainer
                             {
                                 stack.Push(newObject);
-#if TEST_CODE
-                                elementsAdded++;
-#endif
                             }
                         }
                         else
@@ -768,40 +566,13 @@ namespace PdfSharp.Pdf.Advanced
 #endif
                         if (item is PdfObject pdfDictionaryOrArray and (PdfDictionary or PdfArray))
                         {
-#if TEST_CODE_
-                            // Not useful, is too slow.
-                            if (stack.Contains(pdfDictionaryOrArray))
-                                _ = typeof(int);
-#endif
                             stack.Push(pdfDictionaryOrArray);
-#if TEST_CODE
-                            elementsAdded++;
-#endif
                         }
                     }
                 }
             }
         }
 
-#if true_  // Not used.
-        /// <summary>
-        /// Gets the cross-reference to an object used for undefined indirect references.
-        /// </summary>
-        public PdfReference DeadObject
-        {
-            get
-            {
-                if (_deadObject == null)
-                {
-                    _deadObject = new PdfDictionary(document);
-                    Add(_deadObject);
-                    _deadObject.Elements.Add("/DeadObjectCount", new PdfInteger());
-                }
-                return _deadObject.RequiredReference;
-            }
-        }
-        PdfDictionary? _deadObject;
-#endif
         /// <summary>
         /// Represents the relation between PdfObjectID and PdfReference for a PdfDocument.
         /// </summary>

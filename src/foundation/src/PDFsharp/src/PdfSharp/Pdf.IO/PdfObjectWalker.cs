@@ -116,20 +116,10 @@ namespace PdfSharp.Pdf.IO
             {
                 count++;
                 // References are counted, not followed: their objects are counted on their own.
-                switch (pending.Pop())
+                if (PdfContainer.ItemsOf(pending.Pop()) is { } children)
                 {
-                    case PdfDictionary dictionary:
-                        foreach (var child in dictionary.Elements.Values)
-                        {
-                            if (child != null)
-                                pending.Push(child);
-                        }
-                        break;
-
-                    case PdfArray array:
-                        foreach (var child in array.Elements)
-                            pending.Push(child);
-                        break;
+                    foreach (var child in children)
+                        pending.Push(child);
                 }
             }
             return count;

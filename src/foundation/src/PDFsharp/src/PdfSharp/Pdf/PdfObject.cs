@@ -352,8 +352,6 @@ namespace PdfSharp.Pdf
                 Debug.Assert(obj.Reference != null);
                 Debug.Assert(obj.Reference!.Document != null);
                 Debug.Assert(obj.Owner != null);
-                if (obj.ObjectID.ObjectNumber == 12)
-                    _ = typeof(int);
             }
 #endif
 
@@ -398,8 +396,6 @@ namespace PdfSharp.Pdf
                 }
 
                 Debug.Assert(objects[idx].Owner != null);
-                if (objects[idx].ObjectID.ObjectNumber == 12)
-                    _ = typeof(int);
             }
 #endif
             // 1st loop. Already imported objects are reused and new ones are cloned.
@@ -410,10 +406,6 @@ namespace PdfSharp.Pdf
 
                 if (importedObjectTable.Contains(obj.ObjectID))
                 {
-#if DEBUG_
-                    if (obj.ObjectID.ObjectNumber == 5894)
-                        _ = typeof(int);
-#endif
                     // Case: External object was already imported.
 
                     PdfReference reference = importedObjectTable[obj.ObjectID];
@@ -426,11 +418,6 @@ namespace PdfSharp.Pdf
                 else
                 {
                     // Case: External object was not yet imported earlier and must be cloned.
-
-#if DEBUG_
-                    if (idx == 6)
-                        _ = typeof(int);
-#endif
                     var clone = obj.Clone();
                     Debug.Assert(clone.Reference == null);
                     clone.Document = owner;
