@@ -430,8 +430,9 @@ namespace PdfSharp.Pdf.Advanced
         /// Gets the indirect objects reachable from the specified object, following every entry of every dictionary and
         /// array, in the order the walk finds them. The order matters: ImportClosure and DeepCopyClosure copy objects in
         /// this order, which gives the copies their object numbers, and when a damaged file has two objects with one
-        /// number, Compact keeps the one found first. The walk has no step budget. The walks that judge a signed file
-        /// are <see cref="PdfSharp.Pdf.IO.PdfObjectWalker"/>, which counts their steps against one.
+        /// object ID (number and generation), Compact keeps the one found first. The walk has no step budget. The walks
+        /// that judge a signed file are <see cref="PdfSharp.Pdf.IO.PdfObjectWalker"/>, which counts their steps against
+        /// one.
         /// </summary>
         public PdfReference[] TransitiveClosure(PdfObject pdfObject)
         {
