@@ -1,6 +1,6 @@
 # FreePDF changelog
 
-## Unreleased
+## 7.23.0
 
 - `PdfLimitExceededException` is the exception for a file, or a part of it, that goes beyond one of FreePDF's limits:
   nesting, decoded bytes, text runs, signatures, revisions and the others. It is a `PdfReaderException`, its `Option`
