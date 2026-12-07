@@ -86,6 +86,7 @@ namespace PdfSharp.Pdf
 
         /// <summary>
         /// Gets or sets a value used for the PdfWriterLayout in PdfWriter.
+        /// The default is Compact. Verbose adds line breaks, indentation and comments.
         /// </summary>
         public PdfWriterLayout Layout
         {
@@ -93,11 +94,8 @@ namespace PdfSharp.Pdf
             set => _writerLayout = value;
         }
 
-        PdfWriterLayout _writerLayout =
-#if DEBUG
-            PdfWriterLayout.Verbose;
-#else
-            PdfWriterLayout.Compact;
-#endif
+        // FreePDF: Debug builds write the same layout as Release builds, so that tests read the files the packages
+        // write. They wrote the verbose layout, whose comments tests read as values.
+        PdfWriterLayout _writerLayout = PdfWriterLayout.Compact;
     }
 }

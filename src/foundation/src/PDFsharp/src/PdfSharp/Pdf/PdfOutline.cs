@@ -742,11 +742,11 @@ namespace PdfSharp.Pdf
         {
             if (writer.IsVerboseLayout)
             {
-                var title = Title;
-                if (String.IsNullOrEmpty(title))
+                // FreePDF: a /Title that is not text (a number, an array) made the save throw.
+                if (!Elements.TryGetString(Keys.Title, out var title) || String.IsNullOrEmpty(title))
                     writer.WriteRaw("% Title: \u008bempty\u009b\n");
                 else
-                    writer.WriteRaw("% Title: \u0093" + FilterUnicode(Title) + "\u0094\n");
+                    writer.WriteRaw("% Title: \u0093" + FilterUnicode(title) + "\u0094\n");
             }
 
             // Everything is done in PrepareForSave. An empty root is written too: it is in the cross-reference

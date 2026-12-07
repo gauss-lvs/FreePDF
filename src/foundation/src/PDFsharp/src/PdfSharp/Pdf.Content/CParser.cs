@@ -274,16 +274,8 @@ namespace PdfSharp.Pdf.Content
                         break;
                 }
             }
-#if DEBUG
-            if (op.OpCode.Operands != -1 && op.OpCode.Operands != _operands.Count)
-            {
-                if (op.OpCode.OpCodeName != OpCodeName.ID)
-                {
-                    _ = typeof(int);
-                    Debug.Assert(false, "Invalid number of operands.");
-                }
-            }
-#endif
+            // FreePDF: an operator is read with the operands that the content gives it, also when their number is not
+            // the one the operator takes. A Debug build asserted on such content, which a reader must accept.
             op.Operands.Add(_operands);
             _operands.Clear();
             return op;

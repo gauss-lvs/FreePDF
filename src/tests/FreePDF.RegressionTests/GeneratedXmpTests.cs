@@ -98,4 +98,27 @@ public class GeneratedXmpTests
         var xml = ReadXmp(Save(document));
         Assert.Equal("kept", xml.SelectSingleNode("//dc:description/rdf:Alt/rdf:li", Namespaces(xml))!.InnerText);
     }
+
+    // The verbose layout writes the title in a comment at the start of the file. A /Title that is not text made the
+    // save throw.
+    [Theory]
+    [InlineData("/Title 42")]
+    [InlineData("/Title [(a) (b)]")]
+    [InlineData("/Title 99 0 R")]
+    public void A_title_that_is_not_text_does_not_stop_a_save_in_the_verbose_layout(string entry)
+    {
+        var bytes = TestPdf.Create(new[] {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 200] >>",
+            $"<< {entry} /Subject (kept) >>",
+        }, _ => "/Info 4 0 R");
+        using var document = PdfReader.Open(new MemoryStream(bytes), PdfDocumentOpenMode.Modify);
+        document.Options.Layout = PdfWriterLayout.Verbose;
+
+        var saved = Save(document);
+
+        using var reopened = PdfReader.Open(new MemoryStream(saved), PdfDocumentOpenMode.Import);
+        Assert.Equal("kept", reopened.Info.Subject);
+    }
 }

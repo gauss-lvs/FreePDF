@@ -17,7 +17,7 @@ public class DirectEncryptionDictionaryTests
     internal static byte[] DirectlyEncrypted(bool aes256, string userPassword)
     {
         using var document = new PdfDocument();
-        // The splice below edits the file as text; Debug builds default to the verbose layout with comments.
+        // The splice below edits the file as text, in the compact layout.
         document.Options.Layout = PdfWriterLayout.Compact;
         var page = document.AddPage();
         using (var graphics = XGraphics.FromPdfPage(page))
@@ -46,7 +46,8 @@ public class DirectEncryptionDictionaryTests
     {
         var text = TestPdf.Latin1.GetString(DirectlyEncrypted(aes256, "user"));
         var tableAt = text.LastIndexOf("\nxref", StringComparison.Ordinal) + 1;
-        var trailer = Regex.Match(text.Substring(tableAt), @"trailer\s*<<(.*)>>\s*(?:%[^\n]*\n\s*)?startxref", RegexOptions.Singleline);
+        // Comment lines can come before startxref; a Debug build writes two.
+        var trailer = Regex.Match(text.Substring(tableAt), @"trailer\s*<<(.*)>>\s*(?:%[^\n]*\n\s*)*startxref", RegexOptions.Singleline);
         Assert.True(trailer.Success, "Expected a classic trailer.");
         var size = int.Parse(Regex.Match(trailer.Groups[1].Value, @"/Size\s+(\d+)").Groups[1].Value);
         var body = text.Substring(0, tableAt);

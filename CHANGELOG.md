@@ -1,5 +1,16 @@
 # FreePDF changelog
 
+## Unreleased
+
+- A save in the verbose layout (`PdfWriterLayout.Verbose`) writes a document whose `/Title`, or a bookmark's
+  `/Title`, is not text (a number, an array, a reference to a missing object). The layout writes these titles in
+  comments, and the save threw an `InvalidOperationException`.
+- `PdfDocumentInternals.WriteObject` leaves out the content of a stream, as it asks the writer to. The writer did
+  so only in the verbose layout, so in the default compact layout the method wrote the whole stream.
+- Debug builds of FreePDF write the compact layout by default, as Release builds do. Reading content with an
+  unexpected number of operands, and the description of keys that can hold more than one type, no longer fail an
+  assertion in Debug builds. The packages are Release builds and do not change.
+
 ## 7.22.0
 
 - Flattening a list box takes time in proportion to the options it draws. Each drawn option was looked up in the

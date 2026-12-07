@@ -143,7 +143,9 @@ namespace PdfSharp.Pdf
                                       //throw new NotImplementedException("KeyType.ArrayOrNameOrString");
 #endif
                     default:
-                        Debug.Assert(false, "Invalid KeyType: " + KeyType);
+                        // FreePDF: the other key types (Various, StreamOrName, FunctionOrName, ArrayOfDictionaries,
+                        // BooleanOrDictionary, Function, ByteString) are declared on keys and get no type here, as in
+                        // Release builds: the value stays as it was read. A Debug build asserted on them.
                         break;
                 }
             }
