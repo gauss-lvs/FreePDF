@@ -1,5 +1,6 @@
 // Original FreePDF implementation. See LICENSE and PROVENANCE.md.
 using System.Collections.Generic;
+using PdfSharp.Internal;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Content.Objects;
 using PdfSharp.Pdf.Content.Text;
@@ -26,21 +27,16 @@ namespace PdfSharp.UniversalAccessibility
         // null where it encodes none; BuiltIn is null when the encoding could not be read.
         sealed record NamedProgram(Func<string, bool> HasGlyph, string?[]? BuiltIn);
 
-        // Font programs are decoded once each, and not charged to MaxDecodedBytes: a program over its limit, or past
-        // the total, leaves its fonts unassessed instead of ending the scan.
-        const int MaxFontProgramBytes = 32 * 1024 * 1024;
-        const long MaxFontProgramTotal = 256L * 1024 * 1024;
+        // The bytes of font programs decoded so far in this scan (FreePdfLimits.Accessibility.MaxFontProgramTotal).
         long _fontProgramBytes;
 
-        // The glyph names and CID tables kept from font programs can be much larger than the bytes that describe them
-        // (one charset range can cover 65,535 CIDs). Their entries share one total per scan; a program whose tables do
-        // not fit leaves its fonts unassessed.
-        const int MaxGlyphTableEntries = 1 << 20;
+        // The entries of glyph names and CID tables kept so far in this scan
+        // (FreePdfLimits.Accessibility.MaxGlyphTableEntries).
         long _glyphTableEntries;
 
         bool ReserveGlyphTable(int entries)
         {
-            if (entries < 0 || _glyphTableEntries + entries > MaxGlyphTableEntries) return false;
+            if (entries < 0 || _glyphTableEntries + entries > FreePdfLimits.Accessibility.MaxGlyphTableEntries) return false;
             _glyphTableEntries += entries;
             return true;
         }
@@ -439,9 +435,9 @@ namespace PdfSharp.UniversalAccessibility
 
         byte[]? DecodeFontProgram(PdfDictionary file)
         {
-            long left = MaxFontProgramTotal - _fontProgramBytes;
+            long left = FreePdfLimits.Accessibility.MaxFontProgramTotal - _fontProgramBytes;
             if (left <= 0) return null;
-            long limit = Math.Min(MaxFontProgramBytes, left);
+            long limit = Math.Min(FreePdfLimits.Accessibility.MaxFontProgramBytes, left);
             var bytes = file.Stream!.Value;
             var filter = Resolve(file.Elements["/Filter"]);
             long spent = 0;

@@ -148,7 +148,7 @@ public class OutlineCountTests
         using var document = new PdfDocument();
         var page = document.AddPage();
         var outlines = document.Outlines;
-        const int depth = 200;   // PdfOutline.MaxDepth
+        const int depth = 200;   // FreePdfLimits.Outline.MaxDepth
         for (int level = 0; level < depth; level++)
             outlines = outlines.Add($"Level {level}", page, true).Outlines;
 

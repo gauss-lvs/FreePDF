@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using PdfSharp.Internal;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Content;
 using PdfSharp.Pdf.Content.Objects;
@@ -33,23 +34,20 @@ namespace PdfSharp.UniversalAccessibility
             internal string ResourcePath => Path + "/Resources";
         }
 
-        // A location repeats the resource names from the page down to the object. A file can give an outer form a
-        // very long name and then record many findings inside it, so each name and each whole location is shortened
-        // before a finding keeps it. Readers can rely on names of up to 127 bytes (ISO 32000-1, Annex C).
-        internal const int MaxLocationNameLength = 127;
-        internal const int MaxLocationLength = 1024;
         const string Elision = "...";
 
         static string Location(string parent, string category, string? name = null)
         {
             var key = name ?? "";
             // The name includes its leading slash.
-            if (key.Length > MaxLocationNameLength + 1) key = Head(key, MaxLocationNameLength + 1) + Elision;
+            const int maxName = FreePdfLimits.Accessibility.MaxLocationNameLength;
+            const int maxLength = FreePdfLimits.Accessibility.MaxLocationLength;
+            if (key.Length > maxName + 1) key = Head(key, maxName + 1) + Elision;
             var location = parent + category + key;
-            if (location.Length <= MaxLocationLength) return location;
+            if (location.Length <= maxLength) return location;
             // Keep the start (where the page invokes the content) and the end (the object with the finding).
-            int head = MaxLocationLength / 4;
-            return Head(location, head) + "/" + Elision + Tail(location, MaxLocationLength - head - Elision.Length - 1);
+            int head = maxLength / 4;
+            return Head(location, head) + "/" + Elision + Tail(location, maxLength - head - Elision.Length - 1);
         }
 
         static string Head(string value, int length) =>
@@ -350,10 +348,6 @@ namespace PdfSharp.UniversalAccessibility
         // Key identifies the selected font reference (resources and full name) for reporting a missing font once per page.
         readonly record struct TextState(PdfDictionary? Font, string Path, bool Selected, int Mode, ReportKey Key = default);
 
-        // ISO 32000-1 Annex C allows 28 nested q, but files often leave q unclosed. Equal consecutive states share one
-        // entry, so a run of q without a state change costs nothing. Distinct saved states are capped.
-        internal const int MaxSavedStates = 65536;
-
         sealed class SavedStates
         {
             readonly List<(TextState State, int Count)> _entries = new();
@@ -363,10 +357,13 @@ namespace PdfSharp.UniversalAccessibility
                 int last = _entries.Count - 1;
                 if (last >= 0 && _entries[last].State.Equals(state))
                     _entries[last] = (state, _entries[last].Count + 1);
-                else if (_entries.Count < MaxSavedStates)
+                else if (_entries.Count < FreePdfLimits.Accessibility.MaxSavedStates)
                     _entries.Add((state, 1));
                 else
-                    throw new AccessibilityLimitException("Graphics state nesting exceeds " + MaxSavedStates + " distinct saved states.");
+                {
+                    throw new AccessibilityLimitException(
+                        "Graphics state nesting exceeds " + FreePdfLimits.Accessibility.MaxSavedStates + " distinct saved states.");
+                }
             }
 
             internal bool TryPop(out TextState state)

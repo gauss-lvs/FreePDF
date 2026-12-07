@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Text;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Advanced;
 using PdfSharp.Pdf.Internal;
 
@@ -26,9 +27,6 @@ namespace PdfSharp.Pdf.Forms
 
             document.Catalog.Elements.Remove(PdfCatalog.Keys.AcroForm);
         }
-
-        // The text that flattening may write into new appearances in all.
-        const long MaxAppearanceText = 64L * 1024 * 1024;
 
         /// <summary>
         /// Draws the appearance of every text and choice field that needs one: all of them when the form asks viewers
@@ -91,11 +89,11 @@ namespace PdfSharp.Pdf.Forms
 
             static void ThrowIfTooMuch(long planned)
             {
-                if (planned > MaxAppearanceText)
+                if (planned > FreePdfLimits.Forms.MaxAppearanceText)
                 {
                     throw new InvalidOperationException(
-                        $"The form cannot be flattened, because its field values would make more than {MaxAppearanceText} characters " +
-                        "of appearances. The document was not changed.");
+                        "The form cannot be flattened, because its field values would make more than " +
+                        $"{FreePdfLimits.Forms.MaxAppearanceText} characters of appearances. The document was not changed.");
                 }
             }
         }

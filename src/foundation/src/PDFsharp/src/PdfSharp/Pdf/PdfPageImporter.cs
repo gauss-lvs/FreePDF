@@ -1,6 +1,7 @@
 // FreePDF - MIT licence. See the LICENSE file in the solution root.
 
 using System.Text.RegularExpressions;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Advanced;
 using PdfSharp.Pdf.Annotations;
 using PdfSharp.Pdf.Forms;
@@ -438,12 +439,12 @@ namespace PdfSharp.Pdf
         /// that leads nowhere only as a parent.
         /// </summary>
         // PdfDictionary has reference equality, so the visited sets compare objects, not contents.
-        // Below PdfOutline.MaxDepth levels nothing is read: each level is a call, and a hostile file could nest
-        // thousands.
+        // Below FreePdfLimits.Outline.MaxDepth levels nothing is read: each level is a call, and a hostile file
+        // could nest thousands.
         List<Bookmark> ReadBookmarks(PdfDictionary parent, HashSet<PdfDictionary> visited, int depth = 0)
         {
             var bookmarks = new List<Bookmark>();
-            if (depth >= PdfOutline.MaxDepth)
+            if (depth >= FreePdfLimits.Outline.MaxDepth)
                 return bookmarks;
             var item = Resolve(parent.Elements[PdfOutline.Keys.First]) as PdfDictionary;
             while (item != null && visited.Add(item))

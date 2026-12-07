@@ -1,6 +1,7 @@
 // PDFsharp - A .NET library for processing PDF
 // See the LICENSE file in the solution root for more information.
 
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Advanced;
 
 namespace PdfSharp.Pdf.IO
@@ -23,8 +24,9 @@ namespace PdfSharp.Pdf.IO
                 if (Resolve(parameters.Elements["/Fields"]) is PdfArray fields)
                 {
                     // An indirect string object is taken once however often the list names it, and a name longer than
-                    // a field's name can be (MaxQualifiedName) locks nothing: hashed for each listing, one long string
-                    // listed many times cost its length times the listings (FreePDF).
+                    // a field's name can be (FreePdfLimits.Signatures.MaxQualifiedFieldName) is ignored, as it matches no
+                    // field: hashed for each listing, one long string listed many times cost its length times the
+                    // listings (FreePDF).
                     var listed = new HashSet<PdfObjectID>();
                     foreach (var item in fields.Elements)
                     {
@@ -37,7 +39,7 @@ namespace PdfSharp.Pdf.IO
                             PdfStringObject textObject => textObject.Value,
                             _ => null,
                         };
-                        if (name is { Length: <= MaxQualifiedName })
+                        if (name is { Length: <= FreePdfLimits.Signatures.MaxQualifiedFieldName })
                             names.Add(name);
                     }
                 }

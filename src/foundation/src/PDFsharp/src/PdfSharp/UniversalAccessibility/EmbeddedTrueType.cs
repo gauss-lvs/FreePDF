@@ -1,5 +1,6 @@
 // Original FreePDF implementation. See LICENSE and PROVENANCE.md.
 using System.Collections.Generic;
+using PdfSharp.Internal;
 
 namespace PdfSharp.UniversalAccessibility
 {
@@ -11,8 +12,6 @@ namespace PdfSharp.UniversalAccessibility
     /// </summary>
     sealed class EmbeddedTrueType
     {
-        const int MaxTables = 512;
-
         readonly byte[]? _cmap;
         readonly byte[]? _post;
         readonly Action _tick;
@@ -52,7 +51,7 @@ namespace PdfSharp.UniversalAccessibility
             uint version = U32(data, 0);
             if (version != 0x00010000 && version != 0x74727565) return null;
             int tables = U16(data, 4);
-            if (tables > MaxTables || 12L + 16L * tables > data.Length) return null;
+            if (tables > FreePdfLimits.Accessibility.MaxTrueTypeTables || 12L + 16L * tables > data.Length) return null;
             // The first record of each table counts, and each table is copied once.
             var found = new Dictionary<string, (long Offset, long Length)>(System.StringComparer.Ordinal);
             for (int i = 0; i < tables; i++)

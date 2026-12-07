@@ -1,7 +1,7 @@
 // An outline nested 20,000 levels deep, as a hostile file can be. Reading outline items recursed once per level, so
 // opening such a file in Append mode (which PdfSignatureVerifier does) overflowed the stack, which no catch stops; the
-// test host crashed on 7.10.0. Items below PdfOutline.MaxDepth (200) are now not read. Original fixtures; MIT, see
-// LICENSE.
+// test host crashed on 7.10.0. Items below FreePdfLimits.Outline.MaxDepth (200) are now not read. Original fixtures;
+// MIT, see LICENSE.
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
 using Xunit;

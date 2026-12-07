@@ -2,6 +2,7 @@
 
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Advanced;
 using PdfSharp.Pdf.IO;
 
@@ -77,8 +78,6 @@ namespace PdfSharp.Pdf.Signatures
                     : "field:" + signature.Name;
         }
 
-        const int MaxNameLength = 1000;
-
         // Marks the refusal that must leave discovery as it is, rather than be taken for an earlier revision that FreePDF
         // refuses.
         const string TooManySignaturesKey = "FreePDF.TooManySignatures";
@@ -116,8 +115,8 @@ namespace PdfSharp.Pdf.Signatures
                 var partial = Resolve(field.Elements["/T"]) is PdfString t ? t.Value : "";
                 var name = partial.Length == 0 ? parent : parent.Length == 0 ? partial : parent + "." + partial;
                 // Names are built along the field tree from names the file chooses: bounded, or they could grow without end.
-                if (name.Length > MaxNameLength)
-                    name = name.Substring(0, MaxNameLength);
+                if (name.Length > FreePdfLimits.Signatures.MaxSignatureFieldName)
+                    name = name.Substring(0, FreePdfLimits.Signatures.MaxSignatureFieldName);
                 // Any signature dictionary, also one without a /ByteRange, which is then reported as not intact.
                 if (Resolve(field.Elements["/V"]) is PdfDictionary value
                     && (value.Elements.ContainsKey("/ByteRange") || value.Elements.ContainsKey("/Contents")
@@ -200,11 +199,6 @@ namespace PdfSharp.Pdf.Signatures
             return dss;
         }
 
-        // A certificate, OCSP response or CRL larger than this is not read, nor more than the total for the whole DSS: its
-        // data is chosen by whoever wrote the file.
-        const int MaxDssItem = 16 * 1024 * 1024;
-        const int MaxDssTotal = 64 * 1024 * 1024;
-
         static IEnumerable<byte[]> Streams(PdfDictionary dss, string key, DssBudget budget)
         {
             if (Resolve(dss.Elements[key]) is not PdfArray array)
@@ -230,7 +224,7 @@ namespace PdfSharp.Pdf.Signatures
                             budget.Incomplete = true;
                         continue;
                     }
-                    decoded = Decode(stream, Math.Min(MaxDssItem, budget.Left), out var inflated);
+                    decoded = Decode(stream, Math.Min(FreePdfLimits.Signatures.MaxDssItem, budget.Left), out var inflated);
                     budget.Left -= Math.Max(inflated, decoded?.Length ?? 0);
                     budget.Decoded[stream] = decoded;
                 }
@@ -245,7 +239,7 @@ namespace PdfSharp.Pdf.Signatures
 
         sealed class DssBudget
         {
-            internal int Left = MaxDssTotal;
+            internal int Left = FreePdfLimits.Signatures.MaxDssTotal;
             internal bool Incomplete;
             // The data of each stream read so far, null when it was not read. PdfDictionary compares by reference.
             internal readonly Dictionary<PdfDictionary, byte[]?> Decoded = new();

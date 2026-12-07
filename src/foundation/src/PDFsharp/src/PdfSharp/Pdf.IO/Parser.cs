@@ -894,13 +894,6 @@ namespace PdfSharp.Pdf.IO
         Symbol ScanNextToken(bool testForObjectReference = false)
             => _lexer.ScanNextToken(testForObjectReference);
 
-        /// <summary>
-        /// The deepest nesting of direct arrays and dictionaries read. Reading, and much of what later walks a direct
-        /// object (writing, decrypting, copying, hashing), recurses once per level, and a hostile file nested tens of
-        /// thousands of levels deep would overflow the stack, which no exception handler stops. Real files nest a few
-        /// levels.
-        /// </summary>
-        internal const int MaxNesting = 256;
         int _nesting;
 
         // Set on the document's parser while it reads an indirect /Length.
@@ -925,11 +918,8 @@ namespace PdfSharp.Pdf.IO
                 throw LimitExceeded("The file's objects overlap: together they span more than twice the file.");
         }
 
-        // Some streams are decoded while a file is opened, before anything else can be checked: cross-reference and object
-        // streams, and metadata streams of an encrypted file that may be unencrypted. Each is decoded to at most
-        // MaxStructuralStream bytes, and all of a file's together to at most StructuralBudget, so that a few kilobytes of
-        // Flate (or several Flate filters in a row) cannot inflate to gigabytes.
-        internal const long MaxStructuralStream = 64L * 1024 * 1024;
+        // What all of a file's streams decoded while it is opened may give together; each one alone gives at most
+        // FreePdfLimits.Reader.MaxStructuralStream.
         static long StructuralBudget(PdfDocument? document) => StructuralBudget(document?.FileSize ?? 0);
         internal static long StructuralBudget(long fileSize) => Math.Max(256L * 1024 * 1024, 64L * Math.Max(0L, fileSize));
 
@@ -957,8 +947,9 @@ namespace PdfSharp.Pdf.IO
 
         /// <summary>
         /// The decoded data of a stream the reader must decode while it opens a file, within
-        /// <see cref="MaxStructuralStream"/> and what is left of the file's budget; beyond them <see cref="LimitExceeded"/>
-        /// is thrown. After the file is open, and without a document, each call has the whole budget.
+        /// <see cref="FreePdfLimits.Reader.MaxStructuralStream"/> and what is left of the file's budget; beyond them
+        /// <see cref="LimitExceeded"/> is thrown. After the file is open, and without a document, each call has the whole
+        /// budget.
         /// </summary>
         internal static byte[] DecodeWhileOpening(PdfDocument? document, byte[] raw, PdfItem filter, PdfItem? decodeParms)
         {
@@ -979,7 +970,7 @@ namespace PdfSharp.Pdf.IO
             }
             // Every filter stage counts, also bytes a predictor then drops: otherwise a stream could inflate a lot and
             // charge nothing.
-            var limit = new Filters.DecodeLimit(MaxStructuralStream, left);
+            var limit = new Filters.DecodeLimit(FreePdfLimits.Reader.MaxStructuralStream, left);
             try
             {
                 return Filters.Filtering.Decode(raw, filter, decodeParms, limit);
@@ -995,10 +986,10 @@ namespace PdfSharp.Pdf.IO
 
         void Nest()
         {
-            if (++_nesting > MaxNesting)
+            if (++_nesting > FreePdfLimits.Reader.MaxNesting)
             {
                 _nesting--;
-                throw LimitExceeded($"Arrays and dictionaries are nested more than {MaxNesting} levels deep.");
+                throw LimitExceeded($"Arrays and dictionaries are nested more than {FreePdfLimits.Reader.MaxNesting} levels deep.");
             }
         }
 

@@ -3,6 +3,7 @@
 
 using System.Text;
 using PdfSharp.Drawing;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Actions;
 using PdfSharp.Pdf.Advanced;
 using PdfSharp.Pdf.IO;
@@ -55,22 +56,12 @@ namespace PdfSharp.Pdf
             _countChanged = false;
         }
 
-        /// <summary>
-        /// The deepest level of a file's outline that is read; deeper items are left as they are in the file and not
-        /// read, as in a damaged file. Reading, saving and counting outline items recurse once per level, and a hostile
-        /// file nested thousands of levels deep would overflow the stack, which no exception handler stops.
-        /// </summary>
-        internal const int MaxDepth = 200;
-
         // The level of an item read from a file: 0 for the outline root.
         readonly int _depth;
 
-        // The largest number of hidden descendants a truncated item is taken to stand for.
-        const int MaxCount = 1 << 24;
-
         /// <summary>
-        /// An item at <see cref="MaxDepth"/> whose children in the file were not read. Its /First, /Last and the size of
-        /// its /Count stay as written; children cannot be added to it.
+        /// An item at <see cref="FreePdfLimits.Outline.MaxDepth"/> whose children in the file were not read. Its /First,
+        /// /Last and the size of its /Count stay as written; children cannot be added to it.
         /// </summary>
         internal bool Truncated { get; private set; }
 
@@ -145,7 +136,9 @@ namespace PdfSharp.Pdf
                 // Its children were not read: the file's /Count stands for them, and only its sign follows Opened.
                 Elements.TryGetInteger(Keys.Count, out var written);
                 // Math.Abs(int.MinValue) overflows, and counts the file chooses are added up for the items above: bounded.
-                int hidden = written == int.MinValue ? MaxCount : Math.Min(Math.Abs(written), MaxCount);
+                int hidden = written == int.MinValue
+                    ? FreePdfLimits.Outline.MaxHiddenCount
+                    : Math.Min(Math.Abs(written), FreePdfLimits.Outline.MaxHiddenCount);
                 if (_countChanged && hidden > 0)
                     Elements[Keys.Count] = new PdfInteger(_opened ? hidden : -hidden);
                 return (hidden, _countChanged);
@@ -565,8 +558,8 @@ namespace PdfSharp.Pdf
         {
             // Follow /First and /Next only to dictionaries that have no type yet. A link to a non-dictionary, or to an
             // object that already has one (the catalog, a page, an item read earlier in a loop), ends the chain:
-            // converting it would destroy that object or never stop. Below MaxDepth nothing is read.
-            if (_depth >= MaxDepth)
+            // converting it would destroy that object or never stop. Below FreePdfLimits.Outline.MaxDepth nothing is read.
+            if (_depth >= FreePdfLimits.Outline.MaxDepth)
             {
                 Truncated = Elements.GetReference(Keys.First) != null;
                 return;

@@ -1,6 +1,7 @@
 // Original FreePDF implementation. See LICENSE and PROVENANCE.md.
 using System;
 using System.Collections.Generic;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.IO;
 
 namespace PdfSharp.Pdf.Content.Text
@@ -25,12 +26,6 @@ namespace PdfSharp.Pdf.Content.Text
             internal string?[]? Texts;
             internal int Cid;
         }
-
-        // Overlapping ranges are an error in a CMap; looking back this far still finds a containing earlier range.
-        const int MaxOverlapSteps = 64;
-        // Real CMaps have one or two code space ranges of three or four bytes. Reading one code tests at most this
-        // many; a CMap with more is refused.
-        const int MaxLongSpaces = 100;
 
         // One- and two-byte code space ranges as bit sets, so any number of them costs one test per code: bit b of
         // _one, and for two bytes bit b2 of row b1 (four 64-bit words per row).
@@ -62,7 +57,7 @@ namespace PdfSharp.Pdf.Content.Text
                         SetBits(_two, first * 4, low[1], high[1]);
                     break;
                 default:
-                    if (_long.Count >= MaxLongSpaces)
+                    if (_long.Count >= FreePdfLimits.Text.MaxLongCodeSpaces)
                         throw Parser.LimitExceeded("A CMap has more than 100 code space ranges of three or four bytes.");
                     _long.Add(new Space { Low = low, High = high });
                     break;
@@ -246,7 +241,7 @@ namespace PdfSharp.Pdf.Content.Text
                     high = middle - 1;
                 }
             }
-            for (int i = last, steps = 0; i >= 0 && steps < MaxOverlapSteps; i--, steps++)
+            for (int i = last, steps = 0; i >= 0 && steps < FreePdfLimits.Text.MaxOverlapSteps; i--, steps++)
             {
                 var range = ranges[i];
                 if (range.Length != length)

@@ -144,6 +144,7 @@
     <Compile Include="..\PdfSharp\Internal\DoubleUtil.cs" Link="Internal\DoubleUtil.cs" />
     <Compile Include="..\PdfSharp\Internal\enums\PsMsgId.cs" Link="Internal\enums\PsMsgId.cs" />
     <Compile Include="..\PdfSharp\Internal\ErrorHelpers.cs" Link="Internal\ErrorHelpers.cs" />
+    <Compile Include="..\PdfSharp\Internal\FreePdfLimits.cs" Link="Internal\FreePdfLimits.cs" />
     <Compile Include="..\PdfSharp\Internal\PsGlobals.cs" Link="Internal\PsGlobals.cs" />
     <Compile Include="..\PdfSharp\Internal\Lock.cs" Link="Internal\Lock.cs" />
     <Compile Include="..\PdfSharp\Internal\NativeMethods.cs" Link="Internal\NativeMethods.cs" />

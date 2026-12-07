@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Forms;
 
 namespace PdfSharp.Pdf.Content.Text
@@ -16,8 +17,6 @@ namespace PdfSharp.Pdf.Content.Text
         const string Replacement = "�";
         // An advance for codes without any known width, so that runs still move along the line.
         const double FallbackWidth = 0.5;
-        // Embedded CMaps followed through /UseCMap.
-        const int MaxCMapChain = 8;
 
         // One /W entry: "first last width", or "first [widths]" kept as the array itself, so fonts that share one /W
         // array do not each copy its widths.
@@ -27,9 +26,6 @@ namespace PdfSharp.Pdf.Content.Text
             internal double Width;
             internal PdfArray? List;
         }
-
-        // Overlapping /W entries are an error; looking back this far still finds a containing earlier entry.
-        const int MaxOverlapSteps = 64;
 
         internal string Name { get; private set; } = "";
         bool _composite, _identity;
@@ -58,7 +54,7 @@ namespace PdfSharp.Pdf.Content.Text
         {
             var chain = new List<PdfDictionary>();
             var seen = new HashSet<PdfDictionary>();
-            for (PdfDictionary? item = stream; item?.Stream != null && chain.Count < MaxCMapChain && seen.Add(item);
+            for (PdfDictionary? item = stream; item?.Stream != null && chain.Count < FreePdfLimits.Text.MaxCMapChain && seen.Add(item);
                  item = TextItems.Resolve(item.Elements["/UseCMap"]) as PdfDictionary)
                 chain.Add(item);
             CodeMap? map = null;
@@ -303,7 +299,7 @@ namespace PdfSharp.Pdf.Content.Text
                     high = middle - 1;
                 }
             }
-            for (int i = last, steps = 0; i >= 0 && steps < MaxOverlapSteps; i--, steps++)
+            for (int i = last, steps = 0; i >= 0 && steps < FreePdfLimits.Text.MaxOverlapSteps; i--, steps++)
             {
                 var entry = _cidRanges[i];
                 if (cid > entry.Last)

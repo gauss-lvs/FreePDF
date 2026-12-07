@@ -2,6 +2,7 @@
 // See the LICENSE file in the solution root for more information.
 
 using PdfSharp.Events;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Advanced;
 using PdfSharp.Pdf.Filters;
 using PdfSharp.Pdf.Internal;
@@ -189,18 +190,11 @@ namespace PdfSharp.Pdf.Metadata
 
         bool HasInfoEntry(string key) => Document.Info.Elements.ContainsKey(key);
 
-        // XMP is text of a few kilobytes. A larger packet is not read: a small compressed stream could inflate to gigabytes
-        // while a file is opened or saved.
-        const int MaxPacketBytes = 16 * 1024 * 1024;
-        // A filter other than Flate decodes its input whole, so it gets only a small one: 16 KiB of LZW decodes to some
-        // tens of megabytes at most, the other filters to less.
-        const int MaxOtherFilterInput = 16 * 1024;
-        const int MaxFilters = 4;
-
-        // The packet's bytes, or null when it is not read. The filters are applied one at a time, each bounded: Flate is
-        // inflated up to MaxPacketBytes, another filter decodes at most MaxOtherFilterInput bytes, and no stage may give
-        // more than MaxPacketBytes (two Flate filters in a row would otherwise multiply their ratios). Decode parameters
-        // (predictors) are not read: their row sizes come from the file.
+        // The packet's bytes, or null when it is not read. The filters are applied one at a time, each bounded by
+        // FreePdfLimits.Metadata: Flate is inflated up to MaxPacketBytes, another filter decodes at most
+        // MaxOtherFilterInput bytes, and no stage may give more than MaxPacketBytes (two Flate filters in a row would
+        // otherwise multiply their ratios). Decode parameters (predictors) are not read: their row sizes come from the
+        // file.
         static byte[]? PacketBytes(PdfMetadata metadata)
         {
             if (metadata.Stream is not { } stream)
@@ -213,22 +207,22 @@ namespace PdfSharp.Pdf.Metadata
                 PdfArray array => array.Elements.Select(Resolve).ToList(),
                 _ => new List<PdfItem?> { filterItem },
             };
-            if (filters.Count > MaxFilters || !WithoutParameters(Resolve(metadata.Elements["/DecodeParms"])))
+            if (filters.Count > FreePdfLimits.Metadata.MaxFilters || !WithoutParameters(Resolve(metadata.Elements["/DecodeParms"])))
                 return null;
             foreach (var filter in filters)
             {
                 if (PdfModificationPermissions.NameValue(filter) is not { } name)
                     return null;
                 if (name == "/FlateDecode")
-                    data = InflateBounded(data, MaxPacketBytes);
-                else if (data.Length <= MaxOtherFilterInput)
+                    data = InflateBounded(data, FreePdfLimits.Metadata.MaxPacketBytes);
+                else if (data.Length <= FreePdfLimits.Metadata.MaxOtherFilterInput)
                     data = Filtering.Decode(data, name);
                 else
                     return null;
-                if (data == null || data.Length > MaxPacketBytes)
+                if (data == null || data.Length > FreePdfLimits.Metadata.MaxPacketBytes)
                     return null;
             }
-            return data.Length <= MaxPacketBytes ? data : null;
+            return data.Length <= FreePdfLimits.Metadata.MaxPacketBytes ? data : null;
 
             static PdfItem? Resolve(PdfItem? item)
             {

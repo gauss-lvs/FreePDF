@@ -1,5 +1,6 @@
 // Original FreePDF implementation. See LICENSE and PROVENANCE.md.
 using System.Collections.Generic;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Content.Text;
 
 namespace PdfSharp.UniversalAccessibility
@@ -12,11 +13,6 @@ namespace PdfSharp.UniversalAccessibility
     /// </summary>
     sealed class EmbeddedType1
     {
-        const int MaxGlyphs = 65536;
-        const int MaxNameLength = 255;
-        // Longer names and numbers are not in real programs; the lexer ends at one, so no huge text is made.
-        const int MaxTokenLength = 1024;
-
         readonly HashSet<string> _glyphs;
 
         EmbeddedType1(HashSet<string> glyphs, string?[]? encoding)
@@ -102,7 +98,8 @@ namespace PdfSharp.UniversalAccessibility
                 if (code is not (>= 0 and < 256) || name == null || !name.StartsWith("/", System.StringComparison.Ordinal)) return null;
                 if (lexer.Next() != "put") return null;
                 // Each name kept reserves its entries, as glyph names do.
-                if (name.Length - 1 > MaxNameLength || !reserve(1 + (name.Length - 1) / 16)) return null;
+                if (name.Length - 1 > FreePdfLimits.Accessibility.MaxGlyphNameLength || !reserve(1 + (name.Length - 1) / 16))
+                    return null;
                 table[code.Value] = name == "/.notdef" ? null : name.Substring(1);
             }
             return EndsDefinition(lexer) ? table : null;
@@ -192,8 +189,10 @@ namespace PdfSharp.UniversalAccessibility
                             if (!SkipBinary(lexer)) return null;
                             // A name kept reserves one more entry for every 16 characters; longer than 255 is damage.
                             var name = entry.Substring(1);
-                            if (name.Length > MaxNameLength) return null;
-                            if (!glyphs.Contains(name) && (glyphs.Count >= MaxGlyphs || !reserve(1 + name.Length / 16))) return null;
+                            if (name.Length > FreePdfLimits.Accessibility.MaxGlyphNameLength) return null;
+                            if (!glyphs.Contains(name)
+                                && (glyphs.Count >= FreePdfLimits.Accessibility.MaxType1Glyphs || !reserve(1 + name.Length / 16)))
+                                return null;
                             glyphs.Add(name);
                         }
                         // ND, or "noaccess def"; anything else means the entries are out of step.
@@ -346,7 +345,7 @@ namespace PdfSharp.UniversalAccessibility
                 }
                 // A name or number; a literal name keeps its slash.
                 while (Position < _end && !IsWhite(_data[Position]) && !IsDelimiter(_data[Position])) Position++;
-                if (Position - start > MaxTokenLength)
+                if (Position - start > FreePdfLimits.Accessibility.MaxType1TokenLength)
                 {
                     Position = _end;
                     return null;

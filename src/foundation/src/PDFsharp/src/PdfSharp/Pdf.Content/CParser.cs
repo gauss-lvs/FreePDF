@@ -100,10 +100,11 @@ namespace PdfSharp.Pdf.Content
         {
             // Content-stream operands are not nested arrays; a stream of tens of thousands of '[' would recurse once per
             // level until the stack overflows.
-            if (++_arrayDepth > MaxArrayDepth)
+            if (++_arrayDepth > FreePdfLimits.Content.MaxArrayDepth)
             {
                 _arrayDepth = 0;
-                ContentReaderDiagnostics.ThrowContentReaderException($"Arrays are nested more than {MaxArrayDepth} levels deep.");
+                ContentReaderDiagnostics.ThrowContentReaderException(
+                    $"Arrays are nested more than {FreePdfLimits.Content.MaxArrayDepth} levels deep.");
             }
             try
             {
@@ -118,7 +119,6 @@ namespace PdfSharp.Pdf.Content
             }
         }
 
-        const int MaxArrayDepth = 32;
         int _arrayDepth;
 
         /// <summary>

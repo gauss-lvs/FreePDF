@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using PdfSharp.Internal;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Content.Objects;
 using PdfSharp.Pdf.Content.Text;
@@ -94,8 +95,8 @@ namespace PdfSharp.UniversalAccessibility
         // A name is shortened as in locations: each page keeps its finding, so a long name would be held once per page.
         static string ShortName(string name)
         {
-            if (name.Length <= MaxLocationNameLength + 1) return name;
-            return Head(name, MaxLocationNameLength + 1) + Elision;
+            if (name.Length <= FreePdfLimits.Accessibility.MaxLocationNameLength + 1) return name;
+            return Head(name, FreePdfLimits.Accessibility.MaxLocationNameLength + 1) + Elision;
         }
 
         // ISO 32000-1 7.3.9: a dictionary entry whose value is null is the same as an absent entry.

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Content.Objects;
 using PdfSharp.Pdf.IO;
 
@@ -16,10 +17,6 @@ namespace PdfSharp.Pdf.Content.Text
     {
         // A TJ adjustment that moves the next glyph more than this fraction of an em to the right is a word gap.
         const double TjSpace = 0.15;
-        // Saved graphics states beyond this are counted but not stored, so a flood of q costs no memory.
-        const int MaxSavedStates = 4096;
-        // Page tree levels searched for inherited /Resources.
-        const int MaxPageTreeDepth = 64;
 
         sealed class GraphicsState
         {
@@ -86,7 +83,9 @@ namespace PdfSharp.Pdf.Content.Text
         static PdfDictionary? InheritedResources(PdfDictionary page)
         {
             var seen = new HashSet<PdfDictionary>();
-            for (var node = page; node != null && seen.Count < MaxPageTreeDepth && seen.Add(node); node = TextItems.Dict(node, "/Parent"))
+            for (var node = page;
+                 node != null && seen.Count < FreePdfLimits.Text.MaxPageTreeDepth && seen.Add(node);
+                 node = TextItems.Dict(node, "/Parent"))
             {
                 var resources = TextItems.Dict(node, "/Resources");
                 if (resources != null)
@@ -213,7 +212,7 @@ namespace PdfSharp.Pdf.Content.Text
 
         void Save()
         {
-            if (_saved.Count >= MaxSavedStates)
+            if (_saved.Count >= FreePdfLimits.Text.MaxSavedStates)
             {
                 _uncountedSaves++;
                 return;

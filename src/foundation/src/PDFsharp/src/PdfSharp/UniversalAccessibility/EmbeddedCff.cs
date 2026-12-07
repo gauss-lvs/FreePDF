@@ -1,5 +1,6 @@
 // Original FreePDF implementation. See LICENSE and PROVENANCE.md.
 using System.Collections.Generic;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Content.Text;
 
 namespace PdfSharp.UniversalAccessibility
@@ -12,7 +13,6 @@ namespace PdfSharp.UniversalAccessibility
     sealed class EmbeddedCff
     {
         const int StandardStringCount = 391;
-        const int MaxNameLength = 255;
 
         readonly HashSet<string>? _names;
         readonly Dictionary<int, int>? _cids;
@@ -81,7 +81,7 @@ namespace PdfSharp.UniversalAccessibility
             {
                 if (sid < StandardStringCount) return CffStandardStrings.Names[sid];
                 if (custom.TryGetValue(sid, out var known)) return known;
-                var text = strings.Text(sid - StandardStringCount, MaxNameLength);
+                var text = strings.Text(sid - StandardStringCount, FreePdfLimits.Accessibility.MaxGlyphNameLength);
                 custom.Add(sid, text);
                 return text;
             }

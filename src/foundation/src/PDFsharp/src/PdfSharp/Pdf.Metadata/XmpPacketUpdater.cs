@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.PdfA;
 
 namespace PdfSharp.Pdf.Metadata
@@ -179,7 +180,7 @@ namespace PdfSharp.Pdf.Metadata
                 {
                     while (scan.Read())
                     {
-                        if (scan.Depth > MaxXmlDepth)
+                        if (scan.Depth > FreePdfLimits.Metadata.MaxXmlDepth)
                             return null;
                     }
                 }
@@ -192,8 +193,6 @@ namespace PdfSharp.Pdf.Metadata
                 return null;
             }
         }
-
-        const int MaxXmlDepth = 64;
 
         static XmlElement? FindRdf(XmlDocument document)
             => document.GetElementsByTagName("RDF", Rdf).Cast<XmlElement>().FirstOrDefault();

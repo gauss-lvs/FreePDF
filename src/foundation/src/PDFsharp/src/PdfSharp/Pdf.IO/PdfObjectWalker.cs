@@ -1,6 +1,7 @@
 // PDFsharp - A .NET library for processing PDF
 // See the LICENSE file in the solution root for more information.
 
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Advanced;
 
 namespace PdfSharp.Pdf.IO
@@ -9,8 +10,9 @@ namespace PdfSharp.Pdf.IO
     /// The walks over a document's objects that judge a signed file (what a page draws, what a locked field protects, what
     /// reaches what), with one budget for all walks of one check. Each walk is linear in the file, and what many fields or
     /// widgets share is walked once, but a file can be built so that a walk repeats for each of many objects (a page's
-    /// climb up the page tree, per page). The budget is <see cref="StepsPerEntry"/> steps per entry of the documents compared, and <see cref="MinSteps"/> more;
-    /// a step is one entry, array element or object the walks take, and an ordinary file needs a few dozen per entry. When
+    /// climb up the page tree, per page). The budget is <see cref="FreePdfLimits.Signatures.StepsPerEntry"/> steps per
+    /// entry of the documents compared, and <see cref="FreePdfLimits.Signatures.MinSteps"/> more; a step is one entry,
+    /// array element or object the walks take, and an ordinary file needs a few dozen per entry. When
     /// the budget is spent the check stops with a limit refusal (<see cref="Parser.LimitExceeded"/>), so that the signature
     /// is not Valid and a save in Append mode is refused, never judged on a partial walk.
     /// </summary>
@@ -20,9 +22,6 @@ namespace PdfSharp.Pdf.IO
         {
             _documents = documents;
         }
-
-        internal const int StepsPerEntry = 64;
-        internal const long MinSteps = 1_000_000;
 
         /// <summary>
         /// The budget for a check of the given documents: by the entries of their objects as parsed, or as they are now,
@@ -42,14 +41,16 @@ namespace PdfSharp.Pdf.IO
         {
             if (_limit < 0)
             {
-                _limit = StepsPerEntry * _documents.Sum(document => document.ParsedObjects?.Entries ?? Entries(document)) + MinSteps;
+                long entries = _documents.Sum(document => document.ParsedObjects?.Entries ?? Entries(document));
+                _limit = FreePdfLimits.Signatures.StepsPerEntry * entries + FreePdfLimits.Signatures.MinSteps;
                 _left = _limit;
             }
             _left -= steps;
             if (_left < 0)
             {
                 throw Parser.LimitExceeded($"Checking the changes to the signed file takes more than {_limit:N0} steps " +
-                    $"({StepsPerEntry} per entry of its objects, and {MinSteps:N0} more); FreePDF does not judge such a file.");
+                    $"({FreePdfLimits.Signatures.StepsPerEntry} per entry of its objects, and " +
+                    $"{FreePdfLimits.Signatures.MinSteps:N0} more); FreePDF does not judge such a file.");
             }
         }
 

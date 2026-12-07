@@ -1,6 +1,7 @@
 // PDFsharp - A .NET library for processing PDF
 // See the LICENSE file in the solution root for more information.
 
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Advanced;
 
 namespace PdfSharp.Pdf.IO
@@ -716,8 +717,6 @@ namespace PdfSharp.Pdf.IO
 
         static bool Same(byte[] first, byte[] second) => first.Length == second.Length && first.SequenceEqual(second);
 
-        const int MaxQualifiedName = 4096;
-
         // Every node of the form's field tree with its fully qualified name and its field type, which kids inherit. Without
         // names, every name is "" and none is refused for its length: reading the rules needs no names, and every file opened
         // in Append mode reads them, signed or not.
@@ -745,8 +744,11 @@ namespace PdfSharp.Pdf.IO
                     name = parent.Length == 0 ? partial : parent + "." + partial;
                 // Names are built along the tree from names the file chooses; locks match them in full, so a longer one
                 // is not cut but refused (thousands of kids under one huge name would otherwise cost gigabytes).
-                if (name.Length > MaxQualifiedName)
-                    throw new InvalidOperationException($"A form field's fully qualified name is longer than {MaxQualifiedName} characters.");
+                if (name.Length > FreePdfLimits.Signatures.MaxQualifiedFieldName)
+                {
+                    throw new InvalidOperationException("A form field's fully qualified name is longer than " +
+                        $"{FreePdfLimits.Signatures.MaxQualifiedFieldName} characters.");
+                }
                 // GetName gives "/" for a missing entry, which would hide the inherited type: a signed field whose /FT is
                 // on its parent would not count as signed, and its lock would be lost.
                 var type = NameValue(dictionary.Elements["/FT"]) is { Length: > 1 } ownType ? ownType : inheritedType;

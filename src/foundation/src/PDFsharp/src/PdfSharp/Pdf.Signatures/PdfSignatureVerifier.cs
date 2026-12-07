@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Advanced;
 using PdfSharp.Pdf.IO;
 
@@ -44,7 +45,8 @@ namespace PdfSharp.Pdf.Signatures
             options ??= new PdfSignatureVerificationOptions();
             // The file and each earlier revision read on its own decode the same streams again: all of them together may
             // decode four times what one opening may.
-            var budget = new Parser.SharedBudget(OpeningsPerVerification * Parser.StructuralBudget(file.Length));
+            var budget = new Parser.SharedBudget(
+                FreePdfLimits.Signatures.OpeningsPerVerification * Parser.StructuralBudget(file.Length));
             using var document = Open(file, file.Length, options.Password, budget);
             var context = new Context(file, document, options, budget, cancellationToken);
             try
@@ -136,8 +138,6 @@ namespace PdfSharp.Pdf.Signatures
             }
             return results;
         }
-
-        const int OpeningsPerVerification = 4;
 
         // A file, or its first bytes, opened for reading only, with its objects as parsed, on which later changes are
         // compared. Append mode, which reads the file as an update would leave it; Import mode for a file Append mode does

@@ -2,6 +2,7 @@
 // See the LICENSE file in the solution root for more information.
 
 using PdfSharp.Drawing;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Annotations;
 using System.Text;
 using PdfSharp.Pdf.IO;
@@ -57,12 +58,6 @@ namespace PdfSharp.Pdf.Forms
             => Elements.GetDictionary<PdfFormField>(Keys.Parent);
 
         /// <summary>
-        /// The most fields a walk up through /Parent visits: the deepest field tree a file may have
-        /// (<see cref="PdfFormFields.AcroFieldPreparer.MaxDepth"/>), and the bound on a /Parent chain that loops.
-        /// </summary>
-        internal const int MaxAncestors = 100;
-
-        /// <summary>
         /// The fully qualified name for a message: at most <paramref name="maxLength"/> characters, then "…". It is built
         /// only that far, because the file chooses the names: 100 levels of one long /T would make the full name
         /// gigabytes.
@@ -85,19 +80,22 @@ namespace PdfSharp.Pdf.Forms
 
         /// <summary>
         /// The type of the nearest ancestor that defines one (not a node or a widget, which take their parent's), or null
-        /// when none does within <see cref="MaxAncestors"/>.
+        /// when none does within <see cref="FreePdfLimits.Forms.MaxFieldDepth"/>.
         /// </summary>
         internal Type? InheritedFieldType()
             => SelfAndAncestors().Skip(1).FirstOrDefault(ancestor => ancestor is not PdfFormFieldNode and not PdfFormFieldWidget)?.FieldType;
 
         /// <summary>
-        /// This field and its ancestors through /Parent, nearest first: at most <see cref="MaxAncestors"/> + 1, each once.
-        /// A /Parent that leads back to a field already visited (a damaged or hostile file) ends the walk.
+        /// This field and its ancestors through /Parent, nearest first: at most
+        /// <see cref="FreePdfLimits.Forms.MaxFieldDepth"/> + 1, each once. A /Parent that leads back to a field already
+        /// visited (a damaged or hostile file) ends the walk.
         /// </summary>
         internal IEnumerable<PdfFormField> SelfAndAncestors()
         {
             var seen = new HashSet<PdfFormField>();
-            for (PdfFormField? current = this; current != null && seen.Count <= MaxAncestors && seen.Add(current); current = current.Parent)
+            for (PdfFormField? current = this;
+                 current != null && seen.Count <= FreePdfLimits.Forms.MaxFieldDepth && seen.Add(current);
+                 current = current.Parent)
                 yield return current;
         }
 

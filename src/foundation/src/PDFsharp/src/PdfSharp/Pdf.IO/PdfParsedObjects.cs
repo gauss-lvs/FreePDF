@@ -231,7 +231,7 @@ namespace PdfSharp.Pdf.IO
         }
 
         // A direct copy of a dictionary or an array, every reference replaced by this copy's reference to the same object.
-        // Direct objects are nested at most Parser.MaxNesting levels deep.
+        // Direct objects are nested at most FreePdfLimits.Reader.MaxNesting levels deep.
         PdfItem Copy(PdfItem item)
         {
             Entries++;

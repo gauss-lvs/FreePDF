@@ -1,5 +1,6 @@
 // FreePDF - MIT, see the LICENSE file in the solution root.
 
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Advanced;
 using PdfSharp.Pdf.IO;
 
@@ -153,11 +154,11 @@ namespace PdfSharp.Pdf.Signatures
         // An inheritable field entry: the widget's, else that of its nearest parent that has it.
         static PdfItem? Inherited(PdfDictionary dictionary, string key, PdfObjectWalker walker)
         {
-            // As deep as a field tree may be read (PdfFormField.MaxAncestors), each node once: a shorter limit would miss an
-            // inherited /FT /Sig the reader accepts, and a widget's changed appearance with it.
+            // As deep as a field tree may be read (FreePdfLimits.Forms.MaxFieldDepth), each node once: a shorter limit
+            // would miss an inherited /FT /Sig the reader accepts, and a widget's changed appearance with it.
             var visited = new HashSet<PdfDictionary>();
             var current = dictionary;
-            for (int level = 0; current != null && level <= PdfSharp.Pdf.Forms.PdfFormField.MaxAncestors && visited.Add(current); level++)
+            for (int level = 0; current != null && level <= FreePdfLimits.Forms.MaxFieldDepth && visited.Add(current); level++)
             {
                 walker.Step();
                 if (Resolve(current.Elements[key]) is { } value and not PdfNull and not PdfNullObject)
@@ -173,8 +174,9 @@ namespace PdfSharp.Pdf.Signatures
             PdfObjectWalker walker)
         {
             // The widget and its parents changed themselves (a parent's entries are inherited values): as many parents as
-            // a field tree may have (PdfFormField.MaxAncestors), each once, a /Parent that leads back ending the chain.
-            // Their other entries (kids, page, actions) are not what the widget draws, so they are only checked here.
+            // a field tree may have (FreePdfLimits.Forms.MaxFieldDepth), each once, a /Parent that leads back ending the
+            // chain. Their other entries (kids, page, actions) are not what the widget draws, so they are only checked
+            // here.
             var parents = new HashSet<PdfObjectID>();
             if (widgetItem is PdfReference self)
             {
@@ -182,7 +184,7 @@ namespace PdfSharp.Pdf.Signatures
                     return true;
                 parents.Add(self.ObjectID);
             }
-            for (var parent = widget.Elements["/Parent"]; parent != null && parents.Count <= PdfSharp.Pdf.Forms.PdfFormField.MaxAncestors;)
+            for (var parent = widget.Elements["/Parent"]; parent != null && parents.Count <= FreePdfLimits.Forms.MaxFieldDepth;)
             {
                 walker.Step();
                 if (parent is PdfReference r)

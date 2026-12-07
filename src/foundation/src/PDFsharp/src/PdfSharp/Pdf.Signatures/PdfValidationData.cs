@@ -9,6 +9,7 @@ using System.Numerics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
+using PdfSharp.Internal;
 using PdfSharp.Pdf.Advanced;
 
 namespace PdfSharp.Pdf.Signatures
@@ -177,12 +178,6 @@ namespace PdfSharp.Pdf.Signatures
         const string OcspBasicResponseOid = "1.3.6.1.5.5.7.48.1.1";
         const string Sha1Oid = "1.3.14.3.2.26";
 
-        // At most this many addresses of one kind are asked per certificate; a certificate may list any number.
-        const int MaxUrlsPerCertificate = 4;
-
-        // A signature's time-stamp is a CMS inside the CMS; deeper nesting is not followed.
-        const int MaxCmsDepth = 3;
-
         // The /Contents of every signature and document time-stamp in the form: field values with /ByteRange.
         static List<byte[]> SignatureContents(PdfDocument document)
         {
@@ -218,7 +213,7 @@ namespace PdfSharp.Pdf.Signatures
         // time-stamp's CMS is the token itself.
         static void ReadCms(byte[] contents, List<X509Certificate2> available, List<X509Certificate2> signers, int depth)
         {
-            if (depth > MaxCmsDepth)
+            if (depth > FreePdfLimits.Signatures.MaxCmsDepth)
                 return;
             SignedCms cms;
             try
@@ -533,7 +528,7 @@ namespace PdfSharp.Pdf.Signatures
             try
             {
                 var descriptions = new AsnReader(extension.RawData, AsnEncodingRules.DER).ReadSequence();
-                while (descriptions.HasData && result.Count < MaxUrlsPerCertificate)
+                while (descriptions.HasData && result.Count < FreePdfLimits.Signatures.MaxUrlsPerCertificate)
                 {
                     var description = descriptions.ReadSequence();
                     var method = description.ReadObjectIdentifier();
@@ -558,7 +553,7 @@ namespace PdfSharp.Pdf.Signatures
             try
             {
                 var points = new AsnReader(extension.RawData, AsnEncodingRules.DER).ReadSequence();
-                while (points.HasData && result.Count < MaxUrlsPerCertificate)
+                while (points.HasData && result.Count < FreePdfLimits.Signatures.MaxUrlsPerCertificate)
                 {
                     var point = points.ReadSequence();
                     var urls = new List<Uri>();
@@ -573,7 +568,7 @@ namespace PdfSharp.Pdf.Signatures
                             if (!name.HasData || !name.PeekTag().HasSameClassAndValue(new Asn1Tag(TagClass.ContextSpecific, 0)))
                                 continue;
                             var generalNames = name.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0, isConstructed: true));
-                            while (generalNames.HasData && urls.Count < MaxUrlsPerCertificate)
+                            while (generalNames.HasData && urls.Count < FreePdfLimits.Signatures.MaxUrlsPerCertificate)
                             {
                                 if (HttpUri(generalNames.ReadEncodedValue().Span) is { } uri)
                                     urls.Add(uri);
