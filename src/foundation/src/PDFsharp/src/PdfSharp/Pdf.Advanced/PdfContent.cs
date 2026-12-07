@@ -214,7 +214,7 @@ namespace PdfSharp.Pdf.Advanced
         /// keeps decoded (every stage counted), these streams
         /// included, to at most that, or 64 times the encoded size of what it keeps if that is more: a page's content
         /// usually compresses by far less, a small stream that inflates to gigabytes by far more. The document is charged
-        /// only when every stream is decoded, so a refusal (<see cref="PdfReaderException"/>) leaves it as it was.
+        /// only when every stream is decoded, so a refusal (<see cref="PdfLimitExceededException"/>) leaves it as it was.
         /// </summary>
         internal static Dictionary<PdfDictionary, byte[]?> DecodeToKeep(PdfDocument document, IEnumerable<PdfDictionary> streams)
         {

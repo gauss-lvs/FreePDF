@@ -94,7 +94,7 @@ namespace PdfSharp.Pdf.Advanced
         /// Creates a single content stream with the bytes from the array of the content streams.
         /// This operation does not modify any of the content streams in this array.
         /// </summary>
-        /// <exception cref="PdfReaderException">The streams decode, or join, to more than
+        /// <exception cref="PdfLimitExceededException">The streams decode, or join, to more than
         /// <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> (FreePDF).</exception>
         public PdfContent CreateSingleContent()
         {

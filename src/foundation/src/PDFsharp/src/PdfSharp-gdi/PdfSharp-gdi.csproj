@@ -359,6 +359,7 @@
     <Compile Include="..\PdfSharp\Pdf.IO\ObjectNotAvailableException.cs" Link="Pdf.IO\ObjectNotAvailableException.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\Parser.cs" Link="Pdf.IO\Parser.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfIncrementalUpdate.cs" Link="Pdf.IO\PdfIncrementalUpdate.cs" />
+    <Compile Include="..\PdfSharp\Pdf.IO\PdfLimitExceededException.cs" Link="Pdf.IO\PdfLimitExceededException.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfModificationPermissions.cs" Link="Pdf.IO\PdfModificationPermissions.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfModificationPermissions.FieldLock.cs" Link="Pdf.IO\PdfModificationPermissions.FieldLock.cs" />
     <Compile Include="..\PdfSharp\Pdf.IO\PdfModificationPermissions.Snapshot.cs" Link="Pdf.IO\PdfModificationPermissions.Snapshot.cs" />

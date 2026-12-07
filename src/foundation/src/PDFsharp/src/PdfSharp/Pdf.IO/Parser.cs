@@ -1003,30 +1003,25 @@ namespace PdfSharp.Pdf.IO
         }
 
         /// <summary>
-        /// Marks a <see cref="PdfReaderException"/> as a refusal of a file that exceeds one of FreePDF's limits (nesting,
-        /// field depth), not as damage: a signature check that reads earlier revisions must not take such a revision for a
-        /// %%EOF that is no revision and skip the signatures in it.
+        /// A refusal of a file that exceeds one of FreePDF's limits (nesting, field depth), not damage: a signature check
+        /// that reads earlier revisions must not take such a revision for a %%EOF that is no revision and skip the
+        /// signatures in it. The option, if given, is the one that raises the limit (<see cref="PdfLimitExceededException.Option"/>).
         /// </summary>
-        internal const string LimitExceededKey = "FreePDF.LimitExceeded";
-
-        internal static PdfReaderException LimitExceeded(string message, Exception? innerException = null)
-        {
-            var exception = innerException == null
-                ? new PdfReaderException(message)
-                : new PdfReaderException(message, innerException);
-            exception.Data[LimitExceededKey] = true;
-            return exception;
-        }
+        internal static PdfLimitExceededException LimitExceeded(string message, Exception? innerException = null, string? option = null)
+            => new(message, option, innerException);
 
         /// <summary>The exception, or one it wraps, is a refusal from <see cref="LimitExceeded"/>.</summary>
-        internal static bool IsLimitExceeded(Exception? exception)
+        internal static bool IsLimitExceeded(Exception? exception) => FindLimitExceeded(exception) != null;
+
+        /// <summary>The exception, or the first one it wraps, that is a refusal from <see cref="LimitExceeded"/>.</summary>
+        internal static PdfLimitExceededException? FindLimitExceeded(Exception? exception)
         {
             for (int depth = 0; exception != null && depth < 32; depth++, exception = exception.InnerException)
             {
-                if (exception.Data.Contains(LimitExceededKey))
-                    return true;
+                if (exception is PdfLimitExceededException refusal)
+                    return refusal;
             }
-            return false;
+            return null;
         }
 
         Symbol SkipCharsUntil(Symbol stop)

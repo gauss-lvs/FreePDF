@@ -118,7 +118,7 @@ public class HostileNestingTests
         using (var document = PdfReader.Open(new MemoryStream(DeepFields(101)), PdfDocumentOpenMode.Modify))
             document.Save(new MemoryStream());
 
-        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(DeepFields(102)), PdfDocumentOpenMode.Import));
+        Assert.Throws<PdfLimitExceededException>(() => PdfReader.Open(new MemoryStream(DeepFields(102)), PdfDocumentOpenMode.Import));
     }
 
     // A text field whose /Parent is itself: inherited values, flags and the full name followed /Parent without end (a stack
@@ -234,7 +234,7 @@ public class HostileNestingTests
             _ => "/Junk " + nested);
 
         foreach (var mode in new[] { PdfDocumentOpenMode.Import, PdfDocumentOpenMode.Modify, PdfDocumentOpenMode.Append })
-            Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(bytes), mode));
+            Assert.Throws<PdfLimitExceededException>(() => PdfReader.Open(new MemoryStream(bytes), mode));
     }
 
     // A content stream of 50,000 '[': the content parser recursed once per level.
@@ -254,7 +254,7 @@ public class HostileNestingTests
     {
         var file = WithUpdate(DeepFields(102), 102 + 5, 1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >> >>");
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => PdfSharp.Pdf.Signatures.PdfSignatureVerifier.VerifyAsync(file));
+        var refused = await Assert.ThrowsAsync<PdfLimitExceededException>(() => PdfSharp.Pdf.Signatures.PdfSignatureVerifier.VerifyAsync(file));
         Assert.Contains("earlier revision", refused.Message);
     }
 
@@ -272,7 +272,7 @@ public class HostileNestingTests
         }).ToArray());
         var file = WithUpdate(first, 6, 5, "1");
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => PdfSharp.Pdf.Signatures.PdfSignatureVerifier.VerifyAsync(file));
+        var refused = await Assert.ThrowsAsync<PdfLimitExceededException>(() => PdfSharp.Pdf.Signatures.PdfSignatureVerifier.VerifyAsync(file));
         Assert.Contains("earlier revision", refused.Message);
     }
 

@@ -278,7 +278,7 @@ cross-reference and object streams the reader decodes while opening a file
 decode to at most 64 MiB each, and to at most 256 MiB or 64 times the file's
 size together, counting every filter stage's output, also output a predictor
 then drops or that damaged data cuts short; a file beyond that throws
-`PdfReaderException`. Since 7.18.1 the metadata streams of an encrypted file
+`PdfLimitExceededException` (a `PdfReaderException`). Since 7.18.1 the metadata streams of an encrypted file
 whose `EncryptMetadata` is false count against the same limits, because the
 reader decodes them to see whether they are encrypted. Since 7.19.0 the
 signature check opens the file and the earlier revisions it reads on their
@@ -293,11 +293,22 @@ is listed: a stream's `UnfilteredValue` and the other stream methods, page
 content for `XGraphics.FromPdfPage`, `ContentReader` and `XPdfForm`,
 attachments, and the document security store when validation data is added.
 Page content that a document keeps decoded for drawing may total that much, or
-64 times its encoded size if that is more. Beyond that `PdfReaderException` is
+64 times its encoded size if that is more. Beyond that `PdfLimitExceededException` is
 thrown and the document is left as it was. `PdfDocument.MaxDecodedStreamBytes`
 sets the limit for a new document, and `XPdfForm.FromFile` and `FromStream`
 take reader options for the file they open. Text extraction, the accessibility
-scan and XMP metadata keep their own limits. The signature check
+scan and XMP metadata keep their own limits. Since 7.23.0 the reader, the
+stream methods, text extraction, the signature check and an Append-mode save
+whose check of the changes to a signed file walks too far throw
+`PdfLimitExceededException` when they refuse a file for one of these limits: a
+`PdfReaderException` whose `Option` names the option that raises the limit,
+where there is one (for example `PdfSignatureVerificationOptions.MaxSignatures`).
+The accessibility scan reports its limits in its result, as an incomplete scan,
+and XMP metadata past its limit is not read; neither throws. The exception's `Data` holds the
+key `FreePDF.LimitExceeded`, as the `PdfReaderException` of earlier versions
+did. Before 7.23.0 the signature check threw `InvalidOperationException` for
+`MaxRevisions`, `MaxSignatures` and an earlier revision that a limit refused.
+The signature check
 is a technical check: EU trusted lists,
 qualified status, signature policies and ETSI validation reports are not
 covered. Since 7.20.0, RSASSA-PSS signatures on certificates, OCSP responses

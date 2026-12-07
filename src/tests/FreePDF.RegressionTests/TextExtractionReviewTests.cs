@@ -136,7 +136,7 @@ public partial class TextExtractionTests
         for (int i = 0; i < 199; i++)
             contents.Elements.Add(broken.Reference!);
         var pdf = TextPdf.Save(document);
-        Assert.Contains("MaxDecodedBytes", Assert.Throws<PdfReaderException>(() => Extract(pdf, new PdfTextExtractionOptions { MaxDecodedBytes = 100_000 })).Message);
+        Assert.Contains("MaxDecodedBytes", Assert.Throws<PdfLimitExceededException>(() => Extract(pdf, new PdfTextExtractionOptions { MaxDecodedBytes = 100_000 })).Message);
     }
 
     [Fact]
@@ -165,7 +165,7 @@ public partial class TextExtractionTests
     {
         var spaces = "101 begincodespacerange\n" + String.Concat(Enumerable.Range(0, 101).Select(i => $"<00{i:X2}00> <00{i:X2}FF>\n")) + "endcodespacerange";
         var pdf = TextPdf.Page("BT /F1 10 Tf 0 0 Td <000041> Tj ET", TextPdf.Composite("", d => TextPdf.Stream(d, TextPdf.CMap("", spaces))));
-        Assert.Contains("code space", Assert.Throws<PdfReaderException>(() => TextPdf.Text(pdf)).Message);
+        Assert.Contains("code space", Assert.Throws<PdfLimitExceededException>(() => TextPdf.Text(pdf)).Message);
     }
 
     [Fact]
@@ -201,6 +201,6 @@ public partial class TextExtractionTests
         var content = "BT /F1 10 Tf [" + String.Concat(Enumerable.Repeat("(A) -300 ", 10_000)) + "] TJ ET";
         var pdf = TextPdf.Page(content, WinAnsiHelvetica());
         var options = new PdfTextExtractionOptions { MaxDecodedBytes = content.Length + 16_384 + 30_000 };
-        Assert.Contains("MaxDecodedBytes", Assert.Throws<PdfReaderException>(() => Extract(pdf, options)).Message);
+        Assert.Contains("MaxDecodedBytes", Assert.Throws<PdfLimitExceededException>(() => Extract(pdf, options)).Message);
     }
 }

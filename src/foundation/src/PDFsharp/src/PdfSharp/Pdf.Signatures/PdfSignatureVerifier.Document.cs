@@ -45,13 +45,19 @@ namespace PdfSharp.Pdf.Signatures
                     if (kept)
                         context.Keep(end, revision);
                 }
-                catch (Exception ex) when (Parser.IsLimitExceeded(ex))
+                catch (PdfLimitExceededException ex) when (ex.Data.Contains(TooManySignaturesKey))
+                {
+                    // More signatures than MaxSignatures: the refusal leaves discovery as it is.
+                    throw;
+                }
+                catch (Exception ex) when (Parser.FindLimitExceeded(ex) is { } refusal)
                 {
                     // A revision FreePDF refuses (nesting, field depth) is not a %%EOF that is no revision: skipping it would
                     // leave out the signatures in it. No answer, rather than one that could miss a removed signature.
-                    throw new InvalidOperationException($"An earlier revision exceeds FreePDF's limits ({ex.Message}); the signatures in it cannot be looked for.", ex);
+                    throw Parser.LimitExceeded($"An earlier revision exceeds FreePDF's limits ({ex.Message}); the signatures in it cannot be looked for.",
+                        ex, refusal.Option);
                 }
-                catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException && !ex.Data.Contains(TooManySignaturesKey))
+                catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
                 {
                     // Not a revision that can be read on its own (for example a %%EOF inside a stream).
                 }
@@ -73,13 +79,15 @@ namespace PdfSharp.Pdf.Signatures
 
         const int MaxNameLength = 1000;
 
-        // Marks the exception that must leave discovery rather than be taken for an unreadable revision.
+        // Marks the refusal that must leave discovery as it is, rather than be taken for an earlier revision that FreePDF
+        // refuses.
         const string TooManySignaturesKey = "FreePDF.TooManySignatures";
 
-        static InvalidOperationException TooManySignatures(int count, int limit)
+        static PdfLimitExceededException TooManySignatures(int count, int limit)
         {
-            var exception = new InvalidOperationException(
-                $"The file has more than {limit} signatures and document time-stamps (MaxSignatures); raise it to check this file.");
+            var exception = Parser.LimitExceeded(
+                $"The file has more than {limit} signatures and document time-stamps (MaxSignatures); raise it to check this file.",
+                option: $"{nameof(PdfSignatureVerificationOptions)}.{nameof(PdfSignatureVerificationOptions.MaxSignatures)}");
             exception.Data[TooManySignaturesKey] = true;
             return exception;
         }

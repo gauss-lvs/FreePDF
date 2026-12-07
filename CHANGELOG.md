@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `PdfLimitExceededException` is the exception for a file, or a part of it, that goes beyond one of FreePDF's limits:
+  nesting, decoded bytes, text runs, signatures, revisions and the others. It is a `PdfReaderException`, its `Option`
+  names the option that raises the limit where there is one (for example
+  `PdfSignatureVerificationOptions.MaxSignatures`), and its `Data` holds the key `FreePDF.LimitExceeded`, as the
+  `PdfReaderException` of earlier versions did. Changed result: the signature check threw `InvalidOperationException`
+  for more revisions than `MaxRevisions`, more signatures than `MaxSignatures`, and an earlier revision that a limit
+  refused; it throws `PdfLimitExceededException` now. Code that compares the exact type of a limit refusal with
+  `PdfReaderException` sees the new type.
 - A file opened in Modify mode keeps its first identifier (`/ID`) and gets a new second one, also when its second
   identifier is empty. Both identifiers were replaced. RC4 and AES-128 keys are made from the first identifier, so a
   file saved with `PdfReaderOptions.DoNotResetEncryption` no longer opened with its password. An encrypted file

@@ -945,9 +945,10 @@ public class SignatureVerifierTests
         for (int update = 0; update < 100; update++)
             pdf = AppendUpdate(pdf, [(Size(pdf), "<< /Note (an object nothing refers to) >>")]);
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var refused = await Assert.ThrowsAsync<PdfLimitExceededException>(() =>
             PdfSignatureVerifier.VerifyAsync(pdf, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] }));
         Assert.Contains("101 revisions", refused.Message);
+        Assert.Equal("PdfSignatureVerificationOptions.MaxRevisions", refused.Option);
 
         var raised = Assert.Single(await PdfSignatureVerifier.VerifyAsync(pdf,
             new PdfSignatureVerificationOptions { TrustedRoots = [certificate], MaxRevisions = 200 }));
@@ -962,8 +963,9 @@ public class SignatureVerifierTests
             DigitalSignatureHandler.ForDocument(document, new PdfSharpDefaultSigner(certificate, PdfMessageDigestType.SHA256),
                 new DigitalSignatureOptions { Reason = "Countersign" }));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var refused = await Assert.ThrowsAsync<PdfLimitExceededException>(() =>
             PdfSignatureVerifier.VerifyAsync(pdf, new PdfSignatureVerificationOptions { TrustedRoots = [certificate], MaxSignatures = 1 }));
+        Assert.Equal("PdfSignatureVerificationOptions.MaxSignatures", refused.Option);
         Assert.Equal(2, (await PdfSignatureVerifier.VerifyAsync(pdf, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] })).Count);
     }
 
@@ -2307,9 +2309,10 @@ public class SignatureVerifierTests
         for (int index = 0; index < count; index++)
             objects.Add($"<< /FT /Sig /T (s{index}) /V << /Type /Sig /ByteRange [0 {index} 10 10] /Contents <00> >> >>");
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => PdfSignatureVerifier.VerifyAsync(TestPdf.Create(objects.ToArray())));
+        var refused = await Assert.ThrowsAsync<PdfLimitExceededException>(() => PdfSignatureVerifier.VerifyAsync(TestPdf.Create(objects.ToArray())));
 
         Assert.Contains("MaxSignatures", refused.Message);
+        Assert.Equal("PdfSignatureVerificationOptions.MaxSignatures", refused.Option);
     }
 
     // One small stream that inflates to just over the 16 MiB a DSS item may have, referred to 2,000 times: each reference

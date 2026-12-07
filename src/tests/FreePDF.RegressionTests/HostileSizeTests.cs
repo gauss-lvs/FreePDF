@@ -123,7 +123,7 @@ public class HostileSizeTests
         var pdf = TestPdf.Latin1.GetBytes(text);
         Array.Copy(data, 0, pdf, text.IndexOf("stream\n@", StringComparison.Ordinal) + "stream\n".Length, data.Length);
 
-        var refused = Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(pdf), PdfDocumentOpenMode.Import));
+        var refused = Assert.Throws<PdfLimitExceededException>(() => PdfReader.Open(new MemoryStream(pdf), PdfDocumentOpenMode.Import));
 
         Assert.Contains("64", refused.Message + refused.InnerException?.Message);
     }
@@ -212,7 +212,7 @@ public class HostileSizeTests
         using (var ordinary = PdfReader.Open(new MemoryStream(ObjectStreamFile(Layout.Separate)), PdfDocumentOpenMode.Import))
             Assert.Equal("a", (ordinary.Internals.GetObject(new PdfObjectID(68)) as PdfStringObject)?.Value);
 
-        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(ObjectStreamFile(Layout.Shared)), PdfDocumentOpenMode.Import));
+        Assert.Throws<PdfLimitExceededException>(() => PdfReader.Open(new MemoryStream(ObjectStreamFile(Layout.Shared)), PdfDocumentOpenMode.Import));
     }
 
     // 4,096 objects that all point at one empty array, followed by a 1 MiB string: after an array the parser read the next
@@ -266,7 +266,7 @@ public class HostileSizeTests
             Text($"{offset:D10} 00000 n \n");
         Text($"trailer\n<< /Size {offsets.Count + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
 
-        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file.ToArray()), PdfDocumentOpenMode.Import));
+        Assert.Throws<PdfLimitExceededException>(() => PdfReader.Open(new MemoryStream(file.ToArray()), PdfDocumentOpenMode.Import));
     }
 
     // 64 cross-reference sections and trailers written inside one another's strings around one 256 KiB text, each
@@ -302,7 +302,7 @@ public class HostileSizeTests
             builder.Remove(at, placeholder.Length).Insert(at, section.ToString("D10"));
         }
 
-        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(TestPdf.Latin1.GetBytes(builder.ToString())), PdfDocumentOpenMode.Import));
+        Assert.Throws<PdfLimitExceededException>(() => PdfReader.Open(new MemoryStream(TestPdf.Latin1.GetBytes(builder.ToString())), PdfDocumentOpenMode.Import));
     }
 
     // Dictionaries followed by long strings: after a dictionary the parser reads the next token whole (to see whether a
@@ -404,7 +404,7 @@ public class HostileSizeTests
         var pdf = AliasedObjectsFile(xrefStream, aliases: 2048, padding: 1024 * 1024, length: 16, successive: true);
         var started = System.Diagnostics.Stopwatch.StartNew();
 
-        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(pdf), PdfDocumentOpenMode.Import));
+        Assert.Throws<PdfLimitExceededException>(() => PdfReader.Open(new MemoryStream(pdf), PdfDocumentOpenMode.Import));
         Assert.True(started.Elapsed < TimeSpan.FromSeconds(5), $"took {started.Elapsed}");
     }
 
@@ -469,7 +469,7 @@ public class HostileSizeTests
         Text($"\nendstream\nendobj\nstartxref\n{xref}\n%%EOF\n");
         var started = System.Diagnostics.Stopwatch.StartNew();
 
-        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file.ToArray()), PdfDocumentOpenMode.Import));
+        Assert.Throws<PdfLimitExceededException>(() => PdfReader.Open(new MemoryStream(file.ToArray()), PdfDocumentOpenMode.Import));
         Assert.True(started.Elapsed < TimeSpan.FromSeconds(10), $"took {started.Elapsed}");
     }
 
@@ -509,7 +509,7 @@ public class HostileSizeTests
         Text("trailer\n<< /Root 1 0 R /Size 4 >>\nstartxref\n999999999\n%%EOF\n");
         var started = System.Diagnostics.Stopwatch.StartNew();
 
-        Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file.ToArray()), PdfDocumentOpenMode.Import));
+        Assert.Throws<PdfLimitExceededException>(() => PdfReader.Open(new MemoryStream(file.ToArray()), PdfDocumentOpenMode.Import));
         Assert.True(started.Elapsed < TimeSpan.FromSeconds(10), $"took {started.Elapsed}");
     }
 

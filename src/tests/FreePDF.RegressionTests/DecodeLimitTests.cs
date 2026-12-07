@@ -96,10 +96,11 @@ public class DecodeLimitTests
         return output.ToArray();
     }
 
-    // The refusal is one for a limit, names the stream's object and the limit.
-    static void AssertRefused(PdfReaderException exception, string objectId, long limit)
+    // The refusal is one for a limit, names the stream's object and the limit, and the option that raises it.
+    static void AssertRefused(PdfLimitExceededException exception, string objectId, long limit)
     {
         Assert.True(exception.Data.Contains("FreePDF.LimitExceeded"), exception.ToString());
+        Assert.Equal("PdfReaderOptions.MaxDecodedStreamBytes", exception.Option);
         Assert.Contains(objectId + " R", exception.Message);
         Assert.Contains(limit.ToString(), exception.Message);
     }
@@ -121,7 +122,7 @@ public class DecodeLimitTests
         Assert.True(file.Length < 64 * 1024);
 
         using var document = Open(file);
-        var exception = Assert.Throws<PdfReaderException>(() => XGraphics.FromPdfPage(document.Pages[0], options));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => XGraphics.FromPdfPage(document.Pages[0], options));
         AssertRefused(exception, "4 0", DefaultLimit);
         // The stream alone is past the limit: the refusal says so, and does not blame what the document keeps.
         Assert.DoesNotContain("keeps decoded", exception.Message);
@@ -139,7 +140,7 @@ public class DecodeLimitTests
         using var target = new PdfDocument();
         var page = target.AddPage(source.Pages[0]);
 
-        var exception = Assert.Throws<PdfReaderException>(() => XGraphics.FromPdfPage(page));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => XGraphics.FromPdfPage(page));
         Assert.True(exception.Data.Contains("FreePDF.LimitExceeded"), exception.ToString());
         Assert.Contains(DefaultLimit.ToString(), exception.Message);
     }
@@ -170,7 +171,7 @@ public class DecodeLimitTests
     {
         using var document = Open(PageFile(PastDefault.Value), PdfDocumentOpenMode.Import);
 
-        var exception = Assert.Throws<PdfReaderException>(() => ContentReader.ReadContent(document.Pages[0]));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => ContentReader.ReadContent(document.Pages[0]));
         AssertRefused(exception, "4 0", DefaultLimit);
     }
 
@@ -199,7 +200,7 @@ public class DecodeLimitTests
         var data = Spaces(600 * 1024);
         using var document = Open(PageFile(data, "[4 0 R 4 0 R]"), PdfDocumentOpenMode.Append, 1 * MiB);
 
-        AssertRefused(Assert.Throws<PdfReaderException>(() => ContentReader.ReadContent(document.Pages[0])), "4 0", 1 * MiB);
+        AssertRefused(Assert.Throws<PdfLimitExceededException>(() => ContentReader.ReadContent(document.Pages[0])), "4 0", 1 * MiB);
 
         var stream = (PdfDictionary)document.Internals.GetObject(new PdfObjectID(4))!;
         Assert.NotNull(stream.Elements["/Filter"]);
@@ -221,7 +222,7 @@ public class DecodeLimitTests
         if (read)
             Assert.Equal(6, ContentReader.ReadContent(document.Pages[0]).Count);
         else
-            AssertRefused(Assert.Throws<PdfReaderException>(() => ContentReader.ReadContent(document.Pages[0])), "4 0", limit);
+            AssertRefused(Assert.Throws<PdfLimitExceededException>(() => ContentReader.ReadContent(document.Pages[0])), "4 0", limit);
     }
 
     // The ASCIIHex filter dropped white space by moving the bytes of the stream itself (Codex review of 4a8aa2e).
@@ -265,7 +266,7 @@ public class DecodeLimitTests
         if (drawn)
             XGraphics.FromPdfPage(document.Pages[0]).Dispose();
         else
-            AssertRefused(Assert.Throws<PdfReaderException>(() => XGraphics.FromPdfPage(document.Pages[0])), "4 0", limit);
+            AssertRefused(Assert.Throws<PdfLimitExceededException>(() => XGraphics.FromPdfPage(document.Pages[0])), "4 0", limit);
     }
 
     // A page with many content streams is opened for drawing in time in proportion to them (Codex review of 4a8aa2e).
@@ -300,7 +301,7 @@ public class DecodeLimitTests
             Assert.Empty(ContentReader.ReadContent(three.Pages[0]));
 
         using var four = Open(PageFile(data, "[4 0 R 4 0 R 4 0 R 4 0 R]"), PdfDocumentOpenMode.Import, 10 * MiB);
-        var exception = Assert.Throws<PdfReaderException>(() => ContentReader.ReadContent(four.Pages[0]));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => ContentReader.ReadContent(four.Pages[0]));
         AssertRefused(exception, "4 0", 10 * MiB);
     }
 
@@ -315,7 +316,7 @@ public class DecodeLimitTests
             Assert.Equal(DefaultLimit, lowered.MaxDecodedStreamBytes);
             lowered.MaxDecodedStreamBytes = 1 * MiB;
             var page = lowered.AddPage(source.Pages[0]);
-            var exception = Assert.Throws<PdfReaderException>(() => XGraphics.FromPdfPage(page));
+            var exception = Assert.Throws<PdfLimitExceededException>(() => XGraphics.FromPdfPage(page));
             Assert.True(exception.Data.Contains("FreePDF.LimitExceeded"), exception.ToString());
             Assert.Contains((1 * MiB).ToString(), exception.Message);
             // The refusal names where a new document's limit is set too.
@@ -363,7 +364,7 @@ public class DecodeLimitTests
             using var target = new PdfDocument();
             using var gfx = XGraphics.FromPdfPage(target.AddPage());
             using (var lowered = Form(1 * MiB))
-                AssertRefused(Assert.Throws<PdfReaderException>(() => gfx.DrawImage(lowered, 0, 0)), "4 0", 1 * MiB);
+                AssertRefused(Assert.Throws<PdfLimitExceededException>(() => gfx.DrawImage(lowered, 0, 0)), "4 0", 1 * MiB);
             using (var enough = Form(4 * MiB))
                 gfx.DrawImage(enough, 0, 0);
         }
@@ -381,7 +382,7 @@ public class DecodeLimitTests
         using var target = new PdfDocument();
         using var gfx = XGraphics.FromPdfPage(target.AddPage());
         using var form = XPdfForm.FromStream(new MemoryStream(file));
-        var exception = Assert.Throws<PdfReaderException>(() => gfx.DrawImage(form, 0, 0));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => gfx.DrawImage(form, 0, 0));
         AssertRefused(exception, "4 0", DefaultLimit);
     }
 
@@ -394,11 +395,11 @@ public class DecodeLimitTests
         using var document = Open(PageFile(data, filter: "/Filter /FlateDecode"), limit: 1 * MiB);
         var stream = (PdfDictionary)document.Internals.GetObject(new PdfObjectID(4))!;
 
-        AssertRefused(Assert.Throws<PdfReaderException>(() => stream.Stream!.UnfilteredValue), "4 0", 1 * MiB);
-        AssertRefused(Assert.Throws<PdfReaderException>(() => stream.Stream!.TryUncompress()), "4 0", 1 * MiB);
-        AssertRefused(Assert.Throws<PdfReaderException>(() => stream.Stream!.ToString()), "4 0", 1 * MiB);
+        AssertRefused(Assert.Throws<PdfLimitExceededException>(() => stream.Stream!.UnfilteredValue), "4 0", 1 * MiB);
+        AssertRefused(Assert.Throws<PdfLimitExceededException>(() => stream.Stream!.TryUncompress()), "4 0", 1 * MiB);
+        AssertRefused(Assert.Throws<PdfLimitExceededException>(() => stream.Stream!.ToString()), "4 0", 1 * MiB);
 #pragma warning disable CS0618 // TryUnfilter is obsolete, and still public.
-        AssertRefused(Assert.Throws<PdfReaderException>(() => stream.Stream!.TryUnfilter()), "4 0", 1 * MiB);
+        AssertRefused(Assert.Throws<PdfLimitExceededException>(() => stream.Stream!.TryUnfilter()), "4 0", 1 * MiB);
 #pragma warning restore CS0618
 
         Assert.Equal(data, stream.Stream!.Value);
@@ -410,7 +411,7 @@ public class DecodeLimitTests
     {
         var two = Spaces(2 * MiB);
         using (var lowered = Open(PageFile(two), limit: 1 * MiB))
-            Assert.Throws<PdfReaderException>(() => ((PdfDictionary)lowered.Internals.GetObject(new PdfObjectID(4))!).Stream!.UnfilteredValue);
+            Assert.Throws<PdfLimitExceededException>(() => ((PdfDictionary)lowered.Internals.GetObject(new PdfObjectID(4))!).Stream!.UnfilteredValue);
         using (var standard = Open(PageFile(two)))
             Assert.Equal(2 * MiB, ((PdfDictionary)standard.Internals.GetObject(new PdfObjectID(4))!).Stream!.UnfilteredValue.Length);
 
@@ -497,7 +498,7 @@ public class DecodeLimitTests
         var far = Pages(4, _ => Spaces(400 * 1024), TwoFlate);
         using (var document = Open(far, limit: 1 * MiB))
         {
-            var exception = Assert.Throws<PdfReaderException>(() => DrawOnEach(document));
+            var exception = Assert.Throws<PdfLimitExceededException>(() => DrawOnEach(document));
             Assert.True(exception.Data.Contains("FreePDF.LimitExceeded"), exception.ToString());
             Assert.Contains("1048576", exception.Message);
         }
@@ -534,7 +535,7 @@ public class DecodeLimitTests
         }, small, far);
 
         using var document = Open(file, limit: 1 * MiB);
-        var exception = Assert.Throws<PdfReaderException>(() => XGraphics.FromPdfPage(document.Pages[0]));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => XGraphics.FromPdfPage(document.Pages[0]));
         AssertRefused(exception, "5 0", 1 * MiB);
 
         var saved = Save(document);
@@ -558,7 +559,7 @@ public class DecodeLimitTests
             Assert.Equal(2 * MiB, EmbeddedFilesManager.ForDocument(ordinary).GetEmbeddedFileInfo("a.txt")!.Data.Length);
 
         using var document = Open(AttachmentFile(Spaces(2 * MiB)), PdfDocumentOpenMode.Import, 1 * MiB);
-        var exception = Assert.Throws<PdfReaderException>(() => EmbeddedFilesManager.ForDocument(document).GetEmbeddedFileInfo("a.txt"));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => EmbeddedFilesManager.ForDocument(document).GetEmbeddedFileInfo("a.txt"));
         AssertRefused(exception, "4 0", 1 * MiB);
     }
 
@@ -580,7 +581,7 @@ public class DecodeLimitTests
         using var document = Open(file, PdfDocumentOpenMode.Append, 1 * MiB);
         var newCertificate = new byte[] { 0x30, 0x03, 0x02, 0x01, 0x02 };
         var newOcsp = new byte[] { 0x30, 0x03, 0x02, 0x01, 0x03 };
-        var exception = Assert.Throws<PdfReaderException>(() =>
+        var exception = Assert.Throws<PdfLimitExceededException>(() =>
             PdfDocumentSecurityStore.Add(document, new[] { newCertificate }, new[] { newOcsp }));
         AssertRefused(exception, "5 0", 1 * MiB);
 
@@ -610,7 +611,7 @@ public class DecodeLimitTests
         using var document = Open(PageFile(Spaces(64 * MiB)), limit: 8 * MiB);
 
         long before = GC.GetAllocatedBytesForCurrentThread();
-        Assert.Throws<PdfReaderException>(() => XGraphics.FromPdfPage(document.Pages[0]));
+        Assert.Throws<PdfLimitExceededException>(() => XGraphics.FromPdfPage(document.Pages[0]));
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.True(allocated < 48 * MiB, $"{allocated / MiB} MiB allocated");
     }

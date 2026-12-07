@@ -119,7 +119,7 @@ namespace PdfSharp.Pdf.IO
         /// metadata keep their own limits, and the reader its limits for the streams it decodes while it opens a file.
         /// Every filter stage counts, and a stream listed twice counts twice. Content the document keeps decoded, for
         /// drawing on its pages, may also total this much, or 64 times its encoded size if that is more. Beyond the
-        /// limit <see cref="PdfReaderException"/> is thrown and the document is left as it was. Default: 256 MiB. For a
+        /// limit <see cref="PdfLimitExceededException"/> is thrown and the document is left as it was. Default: 256 MiB. For a
         /// new document set <see cref="PdfDocument.MaxDecodedStreamBytes"/>; <c>XPdfForm.FromFile</c> and
         /// <c>FromStream</c> take reader options.
         /// </summary>

@@ -295,7 +295,7 @@ namespace PdfSharp.Pdf.Content.Text
             if (run.Text.Length == 0)
                 return;
             if (_runs.Count >= _options.MaxResults)
-                throw Parser.LimitExceeded("Text extraction found more than MaxResults text runs on the page.");
+                throw Parser.LimitExceeded("Text extraction found more than MaxResults text runs on the page.", option: MaxResultsOption);
             var trm = RenderingMatrix();
             _runs.Add(new PdfTextRun(run.Text.ToString(), run.X, run.Y, trm.E, trm.F, run.Size, run.Font));
         }
@@ -389,7 +389,8 @@ namespace PdfSharp.Pdf.Content.Text
             try
             {
                 if (depth + 1 > _options.MaxFormDepth)
-                    throw Parser.LimitExceeded("Form XObjects are nested more than MaxFormDepth levels.");
+                    throw Parser.LimitExceeded("Form XObjects are nested more than MaxFormDepth levels.",
+                        option: $"{nameof(PdfTextExtractionOptions)}.{nameof(PdfTextExtractionOptions.MaxFormDepth)}");
                 var state = _state;
                 var tm = _tm;
                 var tlm = _tlm;
@@ -526,7 +527,10 @@ namespace PdfSharp.Pdf.Content.Text
             _path.Add(new PdfLineSegment(x1, y1, x2, y2, false));
         }
 
-        static PdfReaderException SegmentLimit() => Parser.LimitExceeded("Text extraction found more than MaxResults line segments on the page.");
+        static PdfReaderException SegmentLimit() => Parser.LimitExceeded("Text extraction found more than MaxResults line segments on the page.",
+            option: MaxResultsOption);
+
+        const string MaxResultsOption = $"{nameof(PdfTextExtractionOptions)}.{nameof(PdfTextExtractionOptions.MaxResults)}";
 
         void Paint(bool stroked, bool filled)
         {

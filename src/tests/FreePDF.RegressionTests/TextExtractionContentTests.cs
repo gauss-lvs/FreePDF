@@ -71,8 +71,9 @@ public partial class TextExtractionTests
         });
         using var document = PdfReader.Open(new MemoryStream(pdf), PdfDocumentOpenMode.Import);
         Assert.Equal("deep", PdfTextExtractor.GetText(document.Pages[0]));
-        var refused = Assert.Throws<PdfReaderException>(() => PdfTextExtractor.GetText(document.Pages[0], options: new PdfTextExtractionOptions { MaxFormDepth = 2 }));
+        var refused = Assert.Throws<PdfLimitExceededException>(() => PdfTextExtractor.GetText(document.Pages[0], options: new PdfTextExtractionOptions { MaxFormDepth = 2 }));
         Assert.Contains("MaxFormDepth", refused.Message);
+        Assert.Equal("PdfTextExtractionOptions.MaxFormDepth", refused.Option);
     }
 
     [Fact]

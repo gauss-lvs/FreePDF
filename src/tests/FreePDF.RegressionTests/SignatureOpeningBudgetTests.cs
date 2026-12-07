@@ -30,7 +30,7 @@ public class SignatureOpeningBudgetTests
             pdf = Update(pdf, document => document.Info.Title = $"Update {index}");
         pdf = Sign(pdf, certificate);
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+        var refused = await Assert.ThrowsAsync<PdfLimitExceededException>(
             () => PdfSignatureVerifier.VerifyAsync(pdf, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] }));
 
         Assert.True(IsLimitRefusal(refused), refused.ToString());

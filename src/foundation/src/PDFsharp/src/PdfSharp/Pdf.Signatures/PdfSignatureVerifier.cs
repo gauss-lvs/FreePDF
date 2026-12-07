@@ -62,8 +62,9 @@ namespace PdfSharp.Pdf.Signatures
         {
             // A complete answer or none: a list that left out signatures a later update removed could read as all valid.
             if (context.RevisionEnds.Count > context.Options.MaxRevisions)
-                throw new InvalidOperationException($"The file has {context.RevisionEnds.Count} revisions (%%EOF markers), more than " +
-                    $"MaxRevisions ({context.Options.MaxRevisions}); raise it to check this file.");
+                throw Parser.LimitExceeded($"The file has {context.RevisionEnds.Count} revisions (%%EOF markers), more than " +
+                    $"MaxRevisions ({context.Options.MaxRevisions}); raise it to check this file.",
+                    option: $"{nameof(PdfSignatureVerificationOptions)}.{nameof(PdfSignatureVerificationOptions.MaxRevisions)}");
             // Throws as soon as discovery finds more than MaxSignatures.
             var signatures = AllSignatures(context);
 

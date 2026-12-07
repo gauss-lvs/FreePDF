@@ -2,7 +2,7 @@
 namespace PdfSharp.Pdf.Content.Text
 {
     /// <summary>
-    /// Limits for reading one page. Reaching one throws a <see cref="PdfSharp.Pdf.IO.PdfReaderException"/>.
+    /// Limits for reading one page. Reaching one throws a <see cref="PdfSharp.Pdf.IO.PdfLimitExceededException"/>.
     /// </summary>
     public sealed class PdfTextExtractionOptions
     {

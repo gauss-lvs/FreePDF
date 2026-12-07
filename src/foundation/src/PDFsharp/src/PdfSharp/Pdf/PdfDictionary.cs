@@ -2715,7 +2715,7 @@ namespace PdfSharp.Pdf
             /// <summary>
             /// Gets the value of the stream unfiltered. The stream content is not modified by this operation.
             /// </summary>
-            /// <exception cref="PdfReaderException">The value decodes to more than
+            /// <exception cref="PdfLimitExceededException">The value decodes to more than
             /// <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> (FreePDF).</exception>
             public byte[] UnfilteredValue
             {
@@ -2762,7 +2762,7 @@ namespace PdfSharp.Pdf
             /// <summary>
             /// The stream's data with its filters applied within the limit, which every filter stage's output is charged
             /// to; data that no filter changes (no filter, /Crypt, or filters that do not apply) is returned as it is, and
-            /// charged for its length if chargePlain is set. Beyond the limit a <see cref="PdfReaderException"/> that
+            /// charged for its length if chargePlain is set. Beyond the limit a <see cref="PdfLimitExceededException"/> that
             /// names the stream is thrown (a limit refusal).
             /// </summary>
             internal byte[] Decode(DecodeLimit limit, bool chargePlain = false)
@@ -2794,7 +2794,7 @@ namespace PdfSharp.Pdf
                 var id = _ownerDictionary.ObjectID;
                 var name = id.IsEmpty ? "A stream" : $"Stream {id} R";
                 var message = $"{name}: {reason} PdfReaderOptions.MaxDecodedStreamBytes sets the limit, or PdfDocument.MaxDecodedStreamBytes for a new document.";
-                return innerException != null ? Parser.LimitExceeded(message, innerException) : Parser.LimitExceeded(message);
+                return Parser.LimitExceeded(message, innerException, $"{nameof(PdfReaderOptions)}.{nameof(PdfReaderOptions.MaxDecodedStreamBytes)}");
             }
 
             /// <summary>
@@ -2803,7 +2803,7 @@ namespace PdfSharp.Pdf
             /// Otherwise, the content remains untouched and the function returns false.
             /// The function is useful for analyzing existing PDF files.
             /// </summary>
-            /// <exception cref="PdfReaderException">The value decodes to more than
+            /// <exception cref="PdfLimitExceededException">The value decodes to more than
             /// <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> (FreePDF); the stream is left as it was.</exception>
             [Obsolete("Not correctly implemented. Use the function TryUncompress.")]
             public bool TryUnfilter()
@@ -2836,7 +2836,7 @@ namespace PdfSharp.Pdf
             /// Otherwise, the content remains untouched and the function returns false.
             /// The function is useful for analyzing existing PDF files.
             /// </summary>
-            /// <exception cref="PdfReaderException">The value decodes to more than
+            /// <exception cref="PdfLimitExceededException">The value decodes to more than
             /// <see cref="PdfReaderOptions.MaxDecodedStreamBytes"/> (FreePDF); the stream is left as it was.</exception>
             public bool TryUncompress()
             {

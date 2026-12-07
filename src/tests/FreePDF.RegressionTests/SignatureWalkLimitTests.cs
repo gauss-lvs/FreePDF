@@ -43,7 +43,7 @@ public class SignatureWalkLimitTests
         using var document = PdfReader.Open(new MemoryStream(signed), PdfDocumentOpenMode.Append);
         document.Info.Title = "Later";
 
-        var exception = Assert.Throws<PdfReaderException>(() => document.Save(new MemoryStream()));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => document.Save(new MemoryStream()));
 
         Assert.Contains("steps", exception.Message, StringComparison.Ordinal);
     }

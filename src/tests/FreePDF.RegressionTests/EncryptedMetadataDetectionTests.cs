@@ -200,7 +200,7 @@ public class EncryptedMetadataDetectionTests
         var file = WithAddedMetadata(kind, 1, Blank(65, 2), "[/FlateDecode /FlateDecode]");
         Assert.True(file.Length < 64 * 1024);
 
-        var exception = Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file), "owner", mode));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => PdfReader.Open(new MemoryStream(file), "owner", mode));
         AssertLimit(exception);
         Assert.Contains("inflates to more than 67108864 bytes", exception.Message);
     }
@@ -215,7 +215,7 @@ public class EncryptedMetadataDetectionTests
         var file = WithAddedMetadata("AES-128", 40, Blank(8, 2), "[/FlateDecode /FlateDecode]");
         Assert.True(file.Length < 64 * 1024);
 
-        var exception = Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file), "owner", PdfDocumentOpenMode.Import));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => PdfReader.Open(new MemoryStream(file), "owner", PdfDocumentOpenMode.Import));
         AssertLimit(exception);
         // Each stream alone is within its limit.
         Assert.DoesNotContain("inflates to more than", exception.Message);
@@ -233,7 +233,7 @@ public class EncryptedMetadataDetectionTests
         var file = WithAddedMetadata("AES-128", 8, Filtering.FlateDecode.Encode(inner, PdfFlateEncodeMode.Default), "[/FlateDecode /FlateDecode]");
 
         long before = GC.GetAllocatedBytesForCurrentThread();
-        var exception = Assert.Throws<PdfReaderException>(() => PdfReader.Open(new MemoryStream(file), "owner", PdfDocumentOpenMode.Import));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => PdfReader.Open(new MemoryStream(file), "owner", PdfDocumentOpenMode.Import));
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         AssertLimit(exception);
         Assert.True(allocated < 256L * 1024 * 1024, $"{allocated / (1024 * 1024)} MiB allocated");

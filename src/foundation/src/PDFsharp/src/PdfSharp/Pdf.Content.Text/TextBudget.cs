@@ -65,6 +65,7 @@ namespace PdfSharp.Pdf.Content.Text
             _left -= bytes;
         }
 
-        static PdfReaderException Exceeded() => Parser.LimitExceeded("Text extraction would decode more than MaxDecodedBytes.");
+        static PdfReaderException Exceeded() => Parser.LimitExceeded("Text extraction would decode more than MaxDecodedBytes.",
+            option: $"{nameof(PdfTextExtractionOptions)}.{nameof(PdfTextExtractionOptions.MaxDecodedBytes)}");
     }
 }

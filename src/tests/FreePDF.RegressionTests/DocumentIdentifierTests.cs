@@ -18,7 +18,7 @@ public class DocumentIdentifierTests
     static byte[] OnePage(Encryption encryption, bool keepIdentifiers = true)
     {
         using var document = new PdfDocument();
-        // The splices below edit the file as text; Debug builds default to the verbose layout with comments.
+        // The splices below edit the file as text, in the compact layout.
         document.Options.Layout = PdfWriterLayout.Compact;
         var page = document.AddPage();
         using (var graphics = XGraphics.FromPdfPage(page))

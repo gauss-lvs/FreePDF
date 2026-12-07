@@ -18,8 +18,12 @@ public partial class TextExtractionTests
     public void MaxDecodedBytes_and_MaxResults_stop_the_page()
     {
         var pdf = TextPdf.Page("BT /F1 12 Tf 72 700 Td " + String.Concat(Enumerable.Repeat("(x) Tj ", 100)) + "ET", WinAnsiHelvetica());
-        Assert.Contains("MaxDecodedBytes", Assert.Throws<PdfReaderException>(() => Extract(pdf, new PdfTextExtractionOptions { MaxDecodedBytes = 100 })).Message);
-        Assert.Contains("MaxResults", Assert.Throws<PdfReaderException>(() => Extract(pdf, new PdfTextExtractionOptions { MaxResults = 50 })).Message);
+        var decoded = Assert.Throws<PdfLimitExceededException>(() => Extract(pdf, new PdfTextExtractionOptions { MaxDecodedBytes = 100 }));
+        Assert.Contains("MaxDecodedBytes", decoded.Message);
+        Assert.Equal("PdfTextExtractionOptions.MaxDecodedBytes", decoded.Option);
+        var results = Assert.Throws<PdfLimitExceededException>(() => Extract(pdf, new PdfTextExtractionOptions { MaxResults = 50 }));
+        Assert.Contains("MaxResults", results.Message);
+        Assert.Equal("PdfTextExtractionOptions.MaxResults", results.Option);
     }
 
     [Fact]
