@@ -554,14 +554,26 @@ namespace PdfSharp.Pdf.IO
 #endif
                 if (openMode == PdfDocumentOpenMode.Modify)
                 {
-                    // Create new or change existing document IDs.
-                    if (_document.Internals.SecondDocumentID == "")
-                        _document.Trailer.CreateNewDocumentIDs();
-                    else
+                    // FreePDF: the first identifier stays and the second one is new (ISO 32000-1, 14.4). RC4 and AES-128
+                    // keys are made from the first identifier, so a save that keeps the file's encryption needs it as
+                    // the file had it. An empty second identifier made both new, and the saved file no longer opened
+                    // with its password.
+                    // The identifiers go into a new direct array with the bytes that the key is made from. An array of
+                    // their own was written as an object, encrypted when the save encrypts, which a reader needs before
+                    // it can decrypt; and an identifier read as Unicode text can be written with other bytes.
+                    var identifiers = _document.Trailer.Elements.GetArray(PdfTrailer.Keys.ID);
+                    if (identifiers is { Elements.Count: >= 2 } && identifiers.Elements[0] is PdfString)
                     {
                         byte[] agTemp = Guid.NewGuid().ToByteArray();
-                        _document.Internals.SecondDocumentID =
-                            PdfEncoders.RawEncoding.GetString(agTemp, 0, agTemp.Length);
+                        _document.Trailer.Elements[PdfTrailer.Keys.ID] = new PdfArray(_document,
+                            new PdfString(_document.Internals.FirstDocumentID, PdfStringFlags.HexLiteral),
+                            new PdfString(PdfEncoders.RawEncoding.GetString(agTemp, 0, agTemp.Length), PdfStringFlags.HexLiteral));
+                    }
+                    // Without a first identifier the key was made from an empty one, which a file without /ID gives
+                    // too. A file that keeps its encryption keeps its /ID as it is, like an update does.
+                    else if (effectiveSecurityHandler == null || !_options.DoNotResetEncryption)
+                    {
+                        _document.Trailer.CreateNewDocumentIDs();
                     }
 
                     // Change modification date.
@@ -753,9 +765,35 @@ namespace PdfSharp.Pdf.IO
         /// </summary>
         void RereadUnicodeStrings()
         {
+            // FreePDF: file identifiers (/ID) are raw byte strings (ISO 32000-1, 14.4), never Unicode text. Decoding
+            // them by BOM (FE FF, FF FE, EF BB BF) in a cross-reference stream or an indirect /ID object altered the
+            // bytes of the first identifier and broke keys derived from it.
+            HashSet<PdfObjectID>? fileIdentifierObjects = null;
+            for (var trailer = _document.Trailer; trailer != null; trailer = trailer.PreviousTrailer)
+            {
+                PdfItem? idItem = trailer.Elements[PdfTrailer.Keys.ID];
+                if (idItem == null)
+                    continue;
+                if (idItem is PdfReference idReference)
+                {
+                    (fileIdentifierObjects ??= []).Add(idReference.ObjectID);
+                    idItem = idReference.Value ?? _document.IrefTable[idReference.ObjectID]?.Value;
+                }
+                if (idItem is PdfArray idArray)
+                {
+                    foreach (var element in idArray.Elements)
+                    {
+                        if (element is PdfReference elementReference)
+                            (fileIdentifierObjects ??= []).Add(elementReference.ObjectID);
+                    }
+                }
+            }
+
             foreach (var pdfReference in _document.IrefTable.Values)
             {
                 _options.Interrupt?.Check();
+                if (fileIdentifierObjects?.Contains(pdfReference.ObjectID) == true)
+                    continue;
                 var pdfObject = pdfReference.Value;
                 RereadUnicodeStrings(pdfObject);
             }
@@ -773,8 +811,13 @@ namespace PdfSharp.Pdf.IO
                     }
                 case PdfDictionary pdfDictionary:
                     {
-                        foreach (var childItem in pdfDictionary.Elements.Select(x => x.Value))
-                            RereadUnicodeStrings(childItem!);
+                        foreach (var entry in pdfDictionary.Elements)
+                        {
+                            if (pdfDictionary is PdfTrailer && entry.Key == PdfTrailer.Keys.ID)
+                                continue;
+                            if (entry.Value != null)
+                                RereadUnicodeStrings(entry.Value);
+                        }
                         break;
                     }
                 case PdfString pdfString:
