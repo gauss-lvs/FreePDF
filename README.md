@@ -367,8 +367,10 @@ checks and makes post-quantum signatures (ML-DSA and SLH-DSA) and encrypts
 with AES-256 by default. 7.21.0 reads page content as text extraction does,
 keeps the operators it does not know, and opens encrypted files with indirect
 stream filters. 7.22.0 leaves a document unchanged when it is only read, opens
-more damaged files, and copies the links of inserted pages once.
-See the release notes for [7.22.0](docs/releases/7.22.0.md), [7.21.0](docs/releases/7.21.0.md), [7.20.0](docs/releases/7.20.0.md), [7.19.1](docs/releases/7.19.1.md), [7.19.0](docs/releases/7.19.0.md), [7.18.1](docs/releases/7.18.1.md), [7.18.0](docs/releases/7.18.0.md), [7.17.0](docs/releases/7.17.0.md), [7.16.0](docs/releases/7.16.0.md), [7.15.0](docs/releases/7.15.0.md), [7.14.1](docs/releases/7.14.1.md), [7.14.0](docs/releases/7.14.0.md), [7.13.0](docs/releases/7.13.0.md),
+more damaged files, and copies the links of inserted pages once. 7.23.0 refuses
+a file beyond a limit with one exception type, `PdfLimitExceededException`, and
+keeps an encrypted file's password valid when it is saved in Modify mode.
+See the release notes for [7.23.0](docs/releases/7.23.0.md), [7.22.0](docs/releases/7.22.0.md), [7.21.0](docs/releases/7.21.0.md), [7.20.0](docs/releases/7.20.0.md), [7.19.1](docs/releases/7.19.1.md), [7.19.0](docs/releases/7.19.0.md), [7.18.1](docs/releases/7.18.1.md), [7.18.0](docs/releases/7.18.0.md), [7.17.0](docs/releases/7.17.0.md), [7.16.0](docs/releases/7.16.0.md), [7.15.0](docs/releases/7.15.0.md), [7.14.1](docs/releases/7.14.1.md), [7.14.0](docs/releases/7.14.0.md), [7.13.0](docs/releases/7.13.0.md),
 [7.12.0](docs/releases/7.12.0.md), [7.11.0](docs/releases/7.11.0.md), [7.10.2](docs/releases/7.10.2.md), [7.10.1](docs/releases/7.10.1.md), [7.10.0](docs/releases/7.10.0.md), [7.9.0](docs/releases/7.9.0.md), [7.8.0](docs/releases/7.8.0.md), [7.7.0](docs/releases/7.7.0.md), [7.6.1](docs/releases/7.6.1.md), [7.6.0](docs/releases/7.6.0.md), [7.5.2](docs/releases/7.5.2.md), [7.5.1](docs/releases/7.5.1.md), [7.5.0](docs/releases/7.5.0.md), [7.4.1](docs/releases/7.4.1.md), [7.4.0](docs/releases/7.4.0.md), [7.3.0](docs/releases/7.3.0.md), [7.2.0](docs/releases/7.2.0.md), [7.1.1](docs/releases/7.1.1.md), [7.1.0](docs/releases/7.1.0.md),
 [7.0.1](docs/releases/7.0.1.md) and [7.0.0](docs/releases/7.0.0.md), the
 [changelog](CHANGELOG.md) and
