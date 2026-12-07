@@ -1,6 +1,6 @@
 # FreePDF changelog
 
-## Unreleased
+## 7.22.0
 
 - Flattening a list box takes time in proportion to the options it draws. Each drawn option was looked up in the
   list of selected options, so a list box with 200,000 options, all selected and all drawn, took 24 s on .NET
