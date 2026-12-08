@@ -20,6 +20,7 @@ MIT-Lizenz. GAUSS baut daraus die Pakete **GAUSS.FreePDF** (PDFsharp) und **GAUS
 | Paket- und Dateiversion aus `build/Version.csproj` (`src/Directory.Build.props`) | GAUSS-Schema mit vierter Stelle, siehe unten. |
 | `.forgejo/workflows/release.yml`, `.config/dotnet-tools.json` (`dotnet-version-cli-gauss`) | Bau, Test und Veröffentlichung auf dem GAUSS-Runner. |
 | `.github` entfernt | io7s GitHub-Workflows, Vorlagen und Sponsoring-Angaben werden hier nicht gebraucht. |
+| Zeitlimits der Regressionstests vervierfacht (`src/tests/FreePDF.RegressionTests`) | Der GAUSS-Runner ist etwa fünfmal langsamer als ein Entwicklerrechner, siehe „Versionierung“. |
 
 Die Windows-Varianten (`FreePDF.Gdi`, `FreePDF.Wpf`, `Layout.Gdi`, `Layout.Wpf`) und das
 Barrierefreiheits-Werkzeug werden nicht gebaut und nicht veröffentlicht.
@@ -36,6 +37,15 @@ Version = `<FreePDF-Version von io7>.<GAUSS-Zähler>`, z. B. `7.23.0.3`.
   Producer/Creator im PDF (`FreePDF 7.23.0`).
 - Schlägt nach dem Versions-Commit nur die Veröffentlichung fehl: Workflow „Build & Publish“
   von Hand starten; er veröffentlicht die aktuelle Version, ohne sie anzuheben.
+
+Die Regressionstests laufen auf dem GAUSS-Runner etwa fünfmal langsamer als auf einem Entwicklerrechner.
+Die festen Zeitlimits (`Elapsed < TimeSpan.FromSeconds(N)`) sind deshalb im Branch `gauss` auf das
+Vierfache angehoben (z. B. 5 s → 20 s); ein Test brauchte im ersten Lauf 6,4 s statt höchstens 5 s.
+Die Tests sollen quadratisches Verhalten erkennen, das Minuten statt Sekunden kostet; dafür reicht
+das höhere Limit weiterhin. Betroffen sind `DamagedFileRecoveryTests`, `DecodeLimitTests`,
+`EncryptedIndirectFilterTests`, `HostileSizeTests`, `SignatureVerifierTests` und
+`SignatureWalkLimitTests` in `src/tests/FreePDF.RegressionTests`. Bringt eine neue io7-Version weitere
+solche Limits mit, diese ebenso anheben.
 
 ## Neue FreePDF-Version von io7 übernehmen
 

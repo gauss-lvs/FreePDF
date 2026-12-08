@@ -136,7 +136,7 @@ public class SignatureWalkLimitTests
         var result = Assert.Single(await PdfSignatureVerifier.VerifyAsync(updated, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] }));
 
         Assert.True(result.Status == PdfSignatureStatus.Valid, string.Join("; ", result.Reasons));
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"The check took {watch.Elapsed}.");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"The check took {watch.Elapsed}.");
     }
 
     // The same form, opened: the reader typed the states of a dictionary of states again for each widget that lists it,
@@ -150,7 +150,7 @@ public class SignatureWalkLimitTests
         using var document = PdfReader.Open(new MemoryStream(pdf), PdfDocumentOpenMode.Import);
 
         Assert.Equal(4001, document.Catalog.GetAcroForm()!.Fields.Count);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"Opening took {watch.Elapsed}.");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(12), $"Opening took {watch.Elapsed}.");
     }
 
     // 30,000 fields, and a signature field whose /Lock includes 30,000 names none of them has. Up to now each field was
@@ -166,7 +166,7 @@ public class SignatureWalkLimitTests
         var result = Assert.Single(await PdfSignatureVerifier.VerifyAsync(updated, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] }));
 
         Assert.True(result.Status == PdfSignatureStatus.Valid, string.Join("; ", result.Reasons));
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"The check took {watch.Elapsed}.");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"The check took {watch.Elapsed}.");
     }
 
     // A /Lock whose /Fields lists one string object of 500,000 characters 20,000 times. Each listing hashed the whole
@@ -183,7 +183,7 @@ public class SignatureWalkLimitTests
         var result = Assert.Single(await PdfSignatureVerifier.VerifyAsync(updated, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] }));
 
         Assert.True(result.Status == PdfSignatureStatus.Valid, string.Join("; ", result.Reasons));
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"The check took {watch.Elapsed}.");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"The check took {watch.Elapsed}.");
     }
 
     // Signing the field "approval" whose /Lock lists object 5, a string of 100,000 characters, 2,000 times. The signer

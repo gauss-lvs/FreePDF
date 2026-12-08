@@ -299,6 +299,6 @@ public class EncryptedIndirectFilterTests
 
         var last = opened.Internals.Catalog.Elements.GetArray("/Holders")!.Elements.GetDictionary(streams - 1)!;
         Assert.Equal(empty ? "" : Text, Encoding.ASCII.GetString(last.Stream!.Value));
-        Assert.True(elapsed < TimeSpan.FromSeconds(5), $"Opening took {elapsed}.");
+        Assert.True(elapsed < TimeSpan.FromSeconds(20), $"Opening took {elapsed}.");
     }
 }

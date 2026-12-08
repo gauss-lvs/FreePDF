@@ -233,7 +233,7 @@ public class DamagedFileRecoveryTests
         var watch = Stopwatch.StartNew();
         using var document = PdfReader.Open(new MemoryStream(TestPdf.Latin1.GetBytes(text.ToString())), PdfDocumentOpenMode.Import);
         Assert.Equal(1, document.PageCount);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(8), $"Rebuild took {watch.Elapsed}.");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(32), $"Rebuild took {watch.Elapsed}.");
     }
 
     [Fact]
@@ -294,7 +294,7 @@ public class DamagedFileRecoveryTests
 
         var watch = Stopwatch.StartNew();
         AssertSimplePage(WrongStartXRef(builder.Text));
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"Rebuild took {watch.Elapsed}.");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"Rebuild took {watch.Elapsed}.");
     }
 
     [Theory]
@@ -417,7 +417,7 @@ public class DamagedFileRecoveryTests
 
         var watch = Stopwatch.StartNew();
         AssertSimplePage(TestPdf.Latin1.GetBytes(text));
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"Rebuild took {watch.Elapsed}.");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"Rebuild took {watch.Elapsed}.");
     }
 
     [Fact]
@@ -473,7 +473,7 @@ public class DamagedFileRecoveryTests
         var watch = Stopwatch.StartNew();
         using var document = PdfReader.Open(new MemoryStream(TestPdf.Latin1.GetBytes(text.ToString())), PdfDocumentOpenMode.Import);
         Assert.Equal(1, document.PageCount);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"Rebuild took {watch.Elapsed}.");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"Rebuild took {watch.Elapsed}.");
     }
 
     [Fact]
@@ -536,7 +536,7 @@ public class DamagedFileRecoveryTests
         var watch = Stopwatch.StartNew();
         using var document = PdfReader.Open(new MemoryStream(bytes), PdfDocumentOpenMode.Import);
         Assert.Equal("real title", document.Info.Title);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"Rebuild took {watch.Elapsed}.");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"Rebuild took {watch.Elapsed}.");
     }
 
     [Fact]

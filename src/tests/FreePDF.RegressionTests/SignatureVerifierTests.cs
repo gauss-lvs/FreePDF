@@ -2292,7 +2292,7 @@ public class SignatureVerifierTests
         var result = Assert.Single(await PdfSignatureVerifier.VerifyAsync(pdf, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] }));
 
         Assert.NotEqual(PdfSignatureStatus.Valid, result.Status);
-        Assert.True(started.Elapsed < TimeSpan.FromSeconds(30), $"took {started.Elapsed}");
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(120), $"took {started.Elapsed}");
     }
 
     // 5,000 signature fields: discovery stops at MaxSignatures instead of collecting them all first.
@@ -2343,7 +2343,7 @@ public class SignatureVerifierTests
         var result = Assert.Single(await PdfSignatureVerifier.VerifyAsync(pdf, new PdfSignatureVerificationOptions { TrustedRoots = [certificate] }));
 
         Assert.True(result.Intact);
-        Assert.True(started.Elapsed < TimeSpan.FromSeconds(30), $"took {started.Elapsed}");
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(120), $"took {started.Elapsed}");
     }
 
     static byte[] SignWithBookmarks(X509Certificate2 certificate, PdfCertificationLevel certification)

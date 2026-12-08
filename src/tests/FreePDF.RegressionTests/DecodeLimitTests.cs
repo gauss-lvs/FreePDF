@@ -288,7 +288,7 @@ public class DecodeLimitTests
         var started = System.Diagnostics.Stopwatch.StartNew();
         XGraphics.FromPdfPage(document.Pages[0]).Dispose();
 
-        Assert.True(started.Elapsed < TimeSpan.FromSeconds(4), $"took {started.Elapsed}");
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(16), $"took {started.Elapsed}");
     }
 
     // A page that lists one stream four times reads it four times: each time counts.
