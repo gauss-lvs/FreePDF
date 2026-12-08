@@ -141,5 +141,26 @@
     <UpdateAssemblyInfo>false</UpdateAssemblyInfo>
   </PropertyGroup>
 
+  <!--
+    GAUSS: Paket- und Dateiversion kommen aus build/Version.csproj (Schema <FreePDF-Version>.<GAUSS-Zähler>,
+    z. B. 7.23.0.3), siehe GAUSS.md. Version, AssemblyVersion und InformationalVersion bleiben die von io7,
+    damit Producer/Creator im PDF weiter "FreePDF 7.23.0" melden und gegen das Original gebaute Assemblys binden.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)..\build\Version.csproj" />
+  <PropertyGroup>
+    <GaussVersion>$(Version)</GaussVersion>
+  </PropertyGroup>
+
   <Import Project="FreePDF.Version.props" />
+
+  <PropertyGroup>
+    <PackageVersion>$(GaussVersion)</PackageVersion>
+    <FileVersion>$(GaussVersion)</FileVersion>
+  </PropertyGroup>
+
+  <!-- GAUSS: Nach einem Update auf eine neue FreePDF-Version muss build/Version.csproj mitgezogen werden. -->
+  <Target Name="GaussCheckVersion" BeforeTargets="CoreCompile;GenerateNuspec">
+    <Error Condition="!$(GaussVersion.StartsWith('$(FreePDFVersionMajor).$(FreePDFVersionMinor).$(FreePDFVersionPatch).'))"
+           Text="build/Version.csproj ($(GaussVersion)) passt nicht zu FreePDF $(FreePDFVersionMajor).$(FreePDFVersionMinor).$(FreePDFVersionPatch) aus src/FreePDF.Version.props. Version auf $(FreePDFVersionMajor).$(FreePDFVersionMinor).$(FreePDFVersionPatch).0 setzen, siehe GAUSS.md." />
+  </Target>
 </Project>

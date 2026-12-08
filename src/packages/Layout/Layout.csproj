@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <PackageId>io7.FreePDF.Layout</PackageId>
+    <PackageId>GAUSS.FreePDF.Layout</PackageId>
     <Description>Drop-in replacement for PDFsharp-MigraDoc 6.2.4 under the MIT licence: document layout with paragraphs, tables, charts and PDF/RTF output for FreePDF. Keeps the MigraDoc namespaces, so most apps switch by changing the package reference.</Description>
     <FreePDFAssemblyPrefix>MigraDoc</FreePDFAssemblyPrefix>
   </PropertyGroup>

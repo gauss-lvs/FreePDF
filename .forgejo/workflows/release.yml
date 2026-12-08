@@ -1,0 +1,133 @@
+# Baut GAUSS.FreePDF und GAUSS.FreePDF.Layout bei jedem Push auf "gauss", hebt den GAUSS-Zähler
+# in build/Version.csproj an (7.23.0.N -> 7.23.0.N+1), committet und taggt die neue Version als
+# gitbot und veröffentlicht beide Pakete auf nuget.gauss-lvs.de.
+# Hintergrund und Ablauf beim Umstieg auf eine neue FreePDF-Version: GAUSS.md.
+#
+# Die GitHub-Workflows von io7 (.github) sind im Branch "gauss" entfernt, siehe GAUSS.md.
+name: Build & Publish
+
+on:
+  push:
+    branches: [ gauss ]
+  # Manueller Nachlauf, falls nach dem Versions-Commit die Veröffentlichung fehlgeschlagen ist:
+  # veröffentlicht die aktuelle Version, ohne sie anzuheben. --skip-duplicate verhindert doppelte Pakete.
+  workflow_dispatch:
+
+# Serialisiert alle Läufe, damit sich zwei Versions-Commits nicht überschneiden.
+concurrency:
+  group: build-and-publish
+  cancel-in-progress: false
+
+env:
+  NUGET_SOURCE: https://nuget.gauss-lvs.de/v3/index.json
+  PACKAGE_DIR: .nupkgs
+  # Layout hängt von FreePDF ab; beide werden gebaut und gepackt.
+  PACKAGE_PROJECTS: >-
+    src/packages/FreePDF/FreePDF.csproj
+    src/packages/Layout/Layout.csproj
+  # Die synthetischen Regressionstests von io7; sie brauchen keine heruntergeladenen Assets.
+  TEST_PROJECTS: >-
+    src/tests/FreePDF.RegressionTests/FreePDF.RegressionTests.csproj
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
+  NODE_EXTRA_CA_CERTS: /usr/local/share/ca-certificates/ca-webservers.crt
+  MSBUILDTERMINALLOGGER: off
+
+jobs:
+  publish:
+    name: Build, Test und NuGet-Push
+    # Der Versions-Commit von gitbot löst selbst wieder einen Push aus.
+    if: github.actor != 'gitbot'
+    runs-on: virtual-runner
+    container:
+      image: docker-repo.gauss-lvs.de/gauss/runner-image:gauss-latest
+      credentials:
+        username: ${{ secrets.DOCKER_INTERNAL_IMAGE_USER }}
+        password: ${{ secrets.DOCKER_INTERNAL_IMAGE_PWD }}
+
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITBOT_API_TOKEN }}
+          # Die Builds von io7 schreiben die Commit-ID in die InformationalVersion.
+          fetch-depth: 0
+          ref: gauss
+
+      - name: Secrets prüfen
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          GITBOT_API_TOKEN: ${{ secrets.GITBOT_API_TOKEN }}
+        run: |
+          rc=0
+          for name in NUGET_API_KEY GITBOT_API_TOKEN; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secret $name ist nicht gesetzt (Repo- oder Org-Secret anlegen)."
+              rc=1
+            fi
+          done
+          exit $rc
+
+      - name: Version anheben
+        id: version
+        run: |
+          git config user.name "gitbot"
+          git config user.email "gitbot@git.gauss-lvs.de"
+          dotnet tool restore
+          if [ "${{ github.event_name }}" = "push" ]; then
+            NEW_VERSION=$(dotnet tool run dotnet-version --skip-vcs --output-format=json --project-file ./build/Version.csproj build | jq -r '.newVersion')
+            if ! [[ "$NEW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Ungültige Version: $NEW_VERSION"
+              exit 1
+            fi
+            git add build/Version.csproj
+            git commit -m "v$NEW_VERSION"
+            git tag -a "v$NEW_VERSION" -m "v$NEW_VERSION"
+          else
+            NEW_VERSION=$(dotnet msbuild ./build/Version.csproj -getProperty:Version -nologo | tr -d '[:space:]')
+          fi
+          echo "Version: $NEW_VERSION"
+          echo "newVersion=$NEW_VERSION" >> $GITHUB_OUTPUT
+
+      - name: Bauen
+        run: |
+          for project in $PACKAGE_PROJECTS $TEST_PROJECTS; do
+            dotnet build "$project" -c Release
+          done
+
+      - name: Testen
+        run: |
+          for project in $TEST_PROJECTS; do
+            dotnet test "$project" -c Release -f net10.0 --no-build
+          done
+
+      - name: Packen
+        run: |
+          for project in $PACKAGE_PROJECTS; do
+            dotnet pack "$project" -c Release --no-build -o "$PACKAGE_DIR"
+          done
+          # "dotnet pack" erzeugt auch dann ein Paket, wenn die Bauausgabe fehlt - nur ohne Assemblys.
+          rc=0
+          for package in "$PACKAGE_DIR"/*.nupkg; do
+            count=$( (unzip -Z1 "$package" 2>/dev/null || python3 -m zipfile -l "$package") | grep -c 'lib/.*\.dll' || true)
+            echo "$package: $count Assemblys"
+            if [ "$count" -eq 0 ]; then
+              echo "::error::$package enthält keine Assemblys."
+              rc=1
+            fi
+          done
+          exit $rc
+
+      - name: Versions-Commit und Tag pushen
+        if: github.event_name == 'push'
+        run: git push --follow-tags origin gauss
+
+      - name: Push nach nuget.gauss-lvs.de
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          dotnet nuget push "$PACKAGE_DIR/*.nupkg" \
+            --source "$NUGET_SOURCE" \
+            --api-key "$NUGET_API_KEY" \
+            --skip-duplicate

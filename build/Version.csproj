@@ -1,0 +1,21 @@
+<!--
+  Versionsnummer der GAUSS-Pakete GAUSS.FreePDF und GAUSS.FreePDF.Layout.
+  Wird von src/Directory.Build.props eingebunden und gilt als Paket- und Dateiversion für alle Projekte.
+
+  Schema: <FreePDF-Version von io7>.<GAUSS-Zähler>, z. B. 7.23.0.3.
+  Den GAUSS-Zähler hebt der Workflow .forgejo/workflows/release.yml bei jedem Push auf den
+  Branch "gauss" an. Von Hand geändert wird nur der vordere Teil, wenn auf eine neue Version
+  von FreePDF umgestellt wird; der Zähler beginnt dann bei 0 (siehe GAUSS.md). Passt der
+  vordere Teil nicht zu src/FreePDF.Version.props, bricht der Bau ab.
+
+  ACHTUNG: Diese Datei ist KEIN Projekt. Sie heißt nur deshalb ".csproj", weil das
+  Werkzeug, das die Version anhebt (dotnet-version-cli), ausschließlich Dateien mit
+  dieser Endung annimmt. Sie steht in keiner Projektmappe und wird nie gebaut.
+-->
+<Project>
+
+  <PropertyGroup>
+    <Version>7.23.0.0</Version>
+  </PropertyGroup>
+
+</Project>

@@ -6,6 +6,11 @@
       "version": "2.81.0",
       "commands": [ "docfx" ],
       "rollForward": false
+    },
+    "dotnet-version-cli-gauss": {
+      "version": "4.0.0.6",
+      "commands": [ "dotnet-version" ],
+      "rollForward": false
     }
   }
 }
